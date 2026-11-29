@@ -1,0 +1,28 @@
+# LiveKit для staging. Порты не пересекаются с production.
+port: 7880
+
+bind_addresses:
+  - "0.0.0.0"
+
+rtc:
+  tcp_port: 7891
+  udp_port: 7892
+  use_external_ip: true
+
+keys:
+  "${LIVEKIT_API_KEY}": "${LIVEKIT_API_SECRET}"
+
+turn:
+  enabled: true
+  domain: "${STAGE_RTC_DOMAIN}"
+  tls_port: 5350
+  udp_port: 3480
+  external_tls: true
+
+webhook:
+  api_key: "${LIVEKIT_API_KEY}"
+  urls:
+    - "http://dc_stage_api:8080/webhooks/livekit"
+
+logging:
+  level: info

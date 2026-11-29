@@ -1,0 +1,104 @@
+name: voxnica-stage
+
+services:
+  stage_postgres:
+    image: postgres:17-alpine
+    container_name: dc_stage_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - stage_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - stage_internal
+    restart: unless-stopped
+
+  stage_redis:
+    image: redis:7-alpine
+    container_name: dc_stage_redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - stage_redisdata:/data
+    networks:
+      - stage_internal
+    restart: unless-stopped
+
+  stage_api:
+    image: voxnica_vds-api:latest
+    container_name: dc_stage_api
+    environment:
+      HTTP_ADDR: "0.0.0.0:8080"
+      LOG_LEVEL: "info"
+      DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@stage_postgres:5432/${POSTGRES_DB}?sslmode=disable"
+      REDIS_URL: "redis://stage_redis:6379/0"
+      JWT_SECRET: "${JWT_SECRET}"
+      STORAGE_ENDPOINT: "${S3_DOMAIN}"
+      STORAGE_USE_SSL: "true"
+      STORAGE_ACCESS_KEY: "${STORAGE_ACCESS_KEY}"
+      STORAGE_SECRET_KEY: "${STORAGE_SECRET_KEY}"
+      STORAGE_BUCKET: "${STAGE_STORAGE_BUCKET}"
+      LIVEKIT_URL: "wss://${STAGE_RTC_DOMAIN}"
+      LIVEKIT_API_KEY: "${LIVEKIT_API_KEY}"
+      LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET}"
+      LIVEKIT_TOKEN_TTL: "10m"
+    extra_hosts:
+      - "${S3_DOMAIN}:host-gateway"
+    depends_on:
+      stage_postgres:
+        condition: service_healthy
+      stage_redis:
+        condition: service_started
+    networks:
+      - stage_internal
+      - voxnica_vds_default
+    restart: unless-stopped
+
+  stage_livekit:
+    image: livekit/livekit-server:latest
+    container_name: dc_stage_livekit
+    command: ["--config", "/etc/livekit-stage.yaml"]
+    volumes:
+      - ./runtime/livekit-stage.yaml:/etc/livekit-stage.yaml:ro
+    ports:
+      - "7891:7891"
+      - "7892:7892/udp"
+      - "3480:3480/udp"
+    depends_on:
+      - stage_api
+    networks:
+      - voxnica_vds_default
+    restart: unless-stopped
+
+  stage_turn:
+    image: nginx:stable-alpine
+    container_name: dc_stage_turn
+    ports:
+      - "5350:5350"
+    volumes:
+      - voxnica_vds_certs:/etc/letsencrypt:ro
+      - ./turn-nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - stage_livekit
+    networks:
+      - voxnica_vds_default
+    restart: unless-stopped
+
+networks:
+  stage_internal:
+    name: voxnica_stage_internal
+  voxnica_vds_default:
+    external: true
+
+volumes:
+  stage_pgdata:
+    name: voxnica_stage_pgdata
+  stage_redisdata:
+    name: voxnica_stage_redisdata
+  voxnica_vds_certs:
+    external: true

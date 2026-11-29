@@ -22,7 +22,7 @@ turn:
 webhook:
   api_key: "${LIVEKIT_API_KEY}"
   urls:
-    - "http://dc_stage_api:8080/webhooks/livekit"
+    - "http://stage_api:8080/webhooks/livekit"
 
 logging:
   level: info

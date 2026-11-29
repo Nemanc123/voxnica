@@ -56,7 +56,6 @@ services:
         condition: service_started
     networks:
       - stage_internal
-      - voxnica_vds_default
     restart: unless-stopped
 
   stage_livekit:
@@ -72,7 +71,7 @@ services:
     depends_on:
       - stage_api
     networks:
-      - voxnica_vds_default
+      - stage_internal
     restart: unless-stopped
 
   stage_turn:
@@ -82,11 +81,11 @@ services:
       - "5350:5350"
     volumes:
       - voxnica_vds_certs:/etc/letsencrypt:ro
-      - ./turn-nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./runtime/turn-nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - stage_livekit
     networks:
-      - voxnica_vds_default
+      - stage_internal
     restart: unless-stopped
 
   stage_nginx:
@@ -102,14 +101,12 @@ services:
       - stage_api
       - stage_livekit
     networks:
-      - voxnica_vds_default
+      - stage_internal
     restart: unless-stopped
 
 networks:
   stage_internal:
     name: voxnica_stage_internal
-  voxnica_vds_default:
-    external: true
 
 volumes:
   stage_pgdata:

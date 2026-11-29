@@ -26,4 +26,3 @@ fi
 if [ "$(docker inspect -f '{{.State.Running}}' dc_stage_turn 2>/dev/null || true)" = "true" ]; then
     docker exec dc_stage_turn nginx -s reload || true
 fi
-

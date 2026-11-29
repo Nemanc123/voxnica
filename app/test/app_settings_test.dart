@@ -53,4 +53,17 @@ void main() {
     expect(loaded.cameraFps, 15);
     expect(loaded.mirrorPreview, isFalse);
   });
+
+  test('stage-настройки не перетирают production', () async {
+    await (AppSettings(namespace: 'prod')..micDeviceId = 'prod-mic').save();
+    await (AppSettings(namespace: 'stage')..micDeviceId = 'stage-mic').save();
+
+    final prod = AppSettings(namespace: 'prod');
+    final stage = AppSettings(namespace: 'stage');
+    await prod.load();
+    await stage.load();
+
+    expect(prod.micDeviceId, 'prod-mic');
+    expect(stage.micDeviceId, 'stage-mic');
+  });
 }

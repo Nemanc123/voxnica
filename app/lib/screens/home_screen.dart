@@ -973,7 +973,16 @@ class ChannelPane extends StatelessWidget {
           if (inCall) {
             return _DmCallPane(controller: controller, channel: channel);
           }
-          return _TextChannel(controller: controller, channel: channel);
+          final callStatus = controller.voice.error ?? controller.callNotice;
+          return Column(
+            children: [
+              if (controller.voice.connecting || callStatus != null)
+                _DmCallStatus(controller: controller),
+              Expanded(
+                child: _TextChannel(controller: controller, channel: channel),
+              ),
+            ],
+          );
         },
       );
     }
@@ -1749,6 +1758,51 @@ class _VoicePanel extends StatelessWidget {
   }
 }
 
+class _DmCallStatus extends StatelessWidget {
+  const _DmCallStatus({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final voice = controller.voice;
+    final error = voice.error ?? controller.callNotice;
+
+    return Container(
+      width: double.infinity,
+      color: kSidebar,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          if (error == null)
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            const Icon(Icons.error_outline, size: 18, color: kDanger),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              error ?? 'Подключение к звонку…',
+              style: TextStyle(
+                color: error == null ? kTextMuted : kDanger,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          if (error != null)
+            TextButton(
+              onPressed: controller.leaveVoice,
+              child: const Text('Закрыть'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DmCallPane extends StatefulWidget {
   const _DmCallPane({required this.controller, required this.channel});
 
@@ -1924,10 +1978,7 @@ class _ActiveCall extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: _CallStage(
-              controller: controller,
-              voice: voice,
-            ),
+            child: _CallStage(controller: controller, voice: voice),
           ),
           _CallControls(
             controller: controller,
@@ -1942,10 +1993,7 @@ class _ActiveCall extends StatelessWidget {
 }
 
 class _CallStage extends StatelessWidget {
-  const _CallStage({
-    required this.controller,
-    required this.voice,
-  });
+  const _CallStage({required this.controller, required this.voice});
 
   final AppController controller;
   final VoiceController voice;
@@ -1962,13 +2010,12 @@ class _CallStage extends StatelessWidget {
               ? _ScreenShareTile(tile: screens.first, expanded: true)
               : GridView.builder(
                   padding: EdgeInsets.zero,
-                  gridDelegate:
-                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 620,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                        childAspectRatio: 16 / 9,
-                      ),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 620,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 16 / 9,
+                  ),
                   itemCount: screens.length,
                   itemBuilder: (context, index) =>
                       _ScreenShareTile(tile: screens[index], expanded: true),
@@ -2216,14 +2263,8 @@ class _CallControls extends StatelessWidget {
             _menu(
               tooltip: 'Настройки микрофона',
               items: const [
-                PopupMenuItem(
-                  value: 'voice',
-                  child: Text('Настройки голоса'),
-                ),
-                PopupMenuItem(
-                  value: 'test',
-                  child: Text('Проверка микрофона'),
-                ),
+                PopupMenuItem(value: 'voice', child: Text('Настройки голоса')),
+                PopupMenuItem(value: 'test', child: Text('Проверка микрофона')),
               ],
               onSelected: (value) {
                 if (value == 'test') {
@@ -2258,9 +2299,7 @@ class _CallControls extends StatelessWidget {
           _group([
             if (voice.canVideo)
               _button(
-                icon: voice.cameraEnabled
-                    ? Icons.videocam
-                    : Icons.videocam_off,
+                icon: voice.cameraEnabled ? Icons.videocam : Icons.videocam_off,
                 tooltip: voice.cameraEnabled
                     ? 'Выключить камеру'
                     : 'Включить камеру',
@@ -2282,14 +2321,8 @@ class _CallControls extends StatelessWidget {
               tooltip: 'Ещё',
               icon: const Icon(Icons.more_horiz, size: 20),
               items: const [
-                PopupMenuItem(
-                  value: 'voice',
-                  child: Text('Настройки голоса'),
-                ),
-                PopupMenuItem(
-                  value: 'about',
-                  child: Text('О приложении'),
-                ),
+                PopupMenuItem(value: 'voice', child: Text('Настройки голоса')),
+                PopupMenuItem(value: 'about', child: Text('О приложении')),
               ],
               onSelected: (value) => openSettings(
                 context,
@@ -2922,8 +2955,7 @@ class _GroupMembersDialog extends StatelessWidget {
                               color: kTextMuted,
                             ),
                           ),
-                          trailing:
-                              participant.userId == controller.user?.id
+                          trailing: participant.userId == controller.user?.id
                               ? const Text(
                                   'вы',
                                   style: TextStyle(
@@ -2933,12 +2965,12 @@ class _GroupMembersDialog extends StatelessWidget {
                                 )
                               : IconButton(
                                   tooltip: 'Убрать из группы',
-                                  icon: const Icon(Icons.person_remove, size: 18),
-                                  onPressed: () => _remove(
-                                    context,
-                                    dm.id,
-                                    participant,
+                                  icon: const Icon(
+                                    Icons.person_remove,
+                                    size: 18,
                                   ),
+                                  onPressed: () =>
+                                      _remove(context, dm.id, participant),
                                 ),
                         ),
                     ],

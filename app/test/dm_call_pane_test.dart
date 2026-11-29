@@ -17,6 +17,9 @@ class _FakeVoice extends VoiceController {
     required this.channelId,
     required this.participants,
     required this.speakingId,
+    this.isConnected = true,
+    this.isConnecting = false,
+    this.errorText,
   });
 
   @override
@@ -26,10 +29,19 @@ class _FakeVoice extends VoiceController {
   final List<VoiceParticipant> participants;
 
   final String speakingId;
+  final bool isConnected;
+  final bool isConnecting;
+  final String? errorText;
   bool _micEnabled = true;
 
   @override
-  bool get connected => true;
+  bool get connected => isConnected;
+
+  @override
+  bool get connecting => isConnecting;
+
+  @override
+  String? get error => errorText;
 
   @override
   bool get micEnabled => _micEnabled;
@@ -108,7 +120,12 @@ void main() {
   );
   const dmChannel = Channel(id: 'dm-1', name: 'Аня', type: 'dm');
 
-  Future<_DmCallController> pumpCallPane(WidgetTester tester) async {
+  Future<_DmCallController> pumpCallPane(
+    WidgetTester tester, {
+    bool connected = true,
+    bool connecting = false,
+    String? error,
+  }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -134,6 +151,9 @@ void main() {
         ),
       ],
       speakingId: 'friend',
+      isConnected: connected,
+      isConnecting: connecting,
+      errorText: error,
     );
     final controller = _DmCallController(
       dmChannel: dm,
@@ -199,5 +219,26 @@ void main() {
       find.text('Говорите обычным голосом и смотрите на полосу.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('ошибка подключения к DM-звонку видна в чате', (tester) async {
+    await pumpCallPane(
+      tester,
+      connected: false,
+      error: 'Не удалось подключиться: нет сети',
+    );
+
+    expect(find.text('Не удалось подключиться: нет сети'), findsOneWidget);
+    expect(find.text('Написать в личные сообщения'), findsOneWidget);
+    expect(find.byKey(const ValueKey('dm-call-stage')), findsNothing);
+  });
+
+  testWidgets('во время подключения к DM-звонку виден прогресс', (
+    tester,
+  ) async {
+    await pumpCallPane(tester, connected: false, connecting: true);
+
+    expect(find.text('Подключение к звонку…'), findsOneWidget);
+    expect(find.text('Написать в личные сообщения'), findsOneWidget);
   });
 }

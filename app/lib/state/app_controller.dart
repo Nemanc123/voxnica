@@ -782,7 +782,11 @@ class AppController extends ChangeNotifier {
   /// Звонок в личный канал: сначала входим сами, потом звоним собеседнику.
   Future<void> startDmCall(Channel channel) async {
     await joinVoice(channel);
-    if (!voice.connected) return;
+    if (!voice.connected) {
+      _callNotice = voice.error ?? 'Не удалось начать звонок';
+      notifyListeners();
+      return;
+    }
 
     try {
       await api.inviteToCall(channel.id);
@@ -816,6 +820,9 @@ class AppController extends ChangeNotifier {
     }
 
     await joinVoice(_channel!);
+    if (!voice.connected) {
+      _callNotice = voice.error ?? 'Не удалось принять звонок';
+    }
     notifyListeners();
   }
 
@@ -836,6 +843,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> leaveVoice() async {
+    _callNotice = null;
     await voice.leave();
     notifyListeners();
   }

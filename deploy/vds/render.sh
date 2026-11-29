@@ -20,7 +20,7 @@ mkdir -p runtime
 envsubst '${LIVEKIT_API_KEY} ${LIVEKIT_API_SECRET} ${RTC_DOMAIN}' \
     < livekit.yaml.template > runtime/livekit.yaml
 
-envsubst '${API_DOMAIN} ${RTC_DOMAIN} ${S3_DOMAIN} ${CERT_NAME} ${STAGE_API_DOMAIN} ${STAGE_RTC_DOMAIN} ${STAGE_CERT_NAME}' \
+envsubst '${API_DOMAIN} ${RTC_DOMAIN} ${S3_DOMAIN} ${CERT_NAME} ${STAGE_API_DOMAIN} ${STAGE_RTC_DOMAIN}' \
     < nginx.conf.template > runtime/nginx.conf
 
 envsubst '${STORAGE_ACCESS_KEY} ${STORAGE_SECRET_KEY}' \

@@ -18,12 +18,27 @@ if [[ ! -d "$db_dir" ]]; then
     exit 1
 fi
 
+# init-db — только для пустой stage-базы. Повторный запуск на рабочей
+# базе упадёт на CREATE TABLE; лучше остановиться сразу и понятно.
+if docker exec -i dc_stage_postgres \
+    psql -tAc "SELECT to_regclass('public.users') IS NOT NULL" \
+        -U "$POSTGRES_USER" -d "$POSTGRES_DB" | grep -q t; then
+    echo "stage DB already initialized; init-db is only for a fresh database" >&2
+    exit 1
+fi
+
 for f in "$db_dir"/*.sql; do
     if [[ ! -f "$f" ]]; then
         echo "в $db_dir нет SQL-файлов" >&2
         exit 1
     fi
-    echo "applying $(basename "$f")"
+    base=$(basename "$f")
+    # Демо-данные не должны попадать в stage: это не миграция.
+    if [[ "$base" == "002_seed.sql" ]]; then
+        echo "skip demo seed $base"
+        continue
+    fi
+    echo "applying $base"
     docker exec -i dc_stage_postgres \
         psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$f"
 done

@@ -2,7 +2,7 @@ name: voxnica-stage
 
 services:
   stage_postgres:
-    image: postgres:17-alpine
+    image: postgres@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
     container_name: dc_stage_postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -20,7 +20,7 @@ services:
     restart: unless-stopped
 
   stage_redis:
-    image: redis:7-alpine
+    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: dc_stage_redis
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -59,7 +59,7 @@ services:
     restart: unless-stopped
 
   stage_livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
     container_name: dc_stage_livekit
     command: ["--config", "/etc/livekit-stage.yaml"]
     volumes:
@@ -75,7 +75,7 @@ services:
     restart: unless-stopped
 
   stage_turn:
-    image: nginx:stable-alpine
+    image: nginx@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
     container_name: dc_stage_turn
     ports:
       - "5350:5350"
@@ -89,7 +89,7 @@ services:
     restart: unless-stopped
 
   stage_nginx:
-    image: nginx:stable-alpine
+    image: nginx@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
     container_name: dc_stage_nginx
     ports:
       - "8443:8443"

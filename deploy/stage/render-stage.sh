@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Рендер конфига stage LiveKit из deploy/stage/.env.
+# Рендер конфигов stage: LiveKit, nginx и TURN из .env.
 set -euo pipefail
 
 cd "$(dirname "$0")"

@@ -15,6 +15,15 @@ set -a
 . ./.env
 set +a
 
+# Новые stage-ключи обязательны: без них envsubst оставит пустые
+# credentials в статическом stage identity.
+for key in STAGE_STORAGE_ACCESS_KEY STAGE_STORAGE_SECRET_KEY; do
+    if [[ -z "${!key:-}" ]]; then
+        echo "нет $key в .env — добавьте stage S3 ключи" >&2
+        exit 1
+    fi
+done
+
 mkdir -p runtime
 
 envsubst '${LIVEKIT_API_KEY} ${LIVEKIT_API_SECRET} ${RTC_DOMAIN}' \

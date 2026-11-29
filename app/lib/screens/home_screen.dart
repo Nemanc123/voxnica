@@ -88,7 +88,7 @@ class _GuildRail extends StatelessWidget {
             tooltip: 'Личные сообщения',
             onPressed: controller.openDmHome,
             icon: const Icon(Icons.forum_outlined),
-            color: controller.dmHome ? kAccent : kOnline,
+            color: controller.dmHome ? kTextPrimary : kTextMuted,
           ),
           IconButton(
             tooltip: 'Друзья',
@@ -98,7 +98,7 @@ class _GuildRail extends StatelessWidget {
               ),
             ),
             icon: const Icon(Icons.people_alt_outlined),
-            color: kOnline,
+            color: kTextMuted,
           ),
           Expanded(
             child: ListView.builder(
@@ -144,13 +144,13 @@ class _GuildRail extends StatelessWidget {
             tooltip: 'Присоединиться по коду',
             onPressed: () => _joinByCode(context),
             icon: const Icon(Icons.group_add_outlined),
-            color: kOnline,
+            color: kTextMuted,
           ),
           IconButton(
             tooltip: 'Создать сервер',
             onPressed: () => _createGuild(context),
             icon: const Icon(Icons.add_circle_outline),
-            color: kOnline,
+            color: kTextMuted,
           ),
           const SizedBox(height: 8),
         ],
@@ -1173,12 +1173,53 @@ class _TextChannelState extends State<_TextChannel> {
           Expanded(
             child: messages.isEmpty
                 ? Center(
-                    child: Text(
-                      controller.loadingMessages
-                          ? 'Загружаю сообщения…'
-                          : 'Пока тихо. Напишите первым.',
-                      style: const TextStyle(color: kTextMuted),
-                    ),
+                    child: controller.loadingMessages
+                        ? const CircularProgressIndicator()
+                        : Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 68,
+                                  height: 68,
+                                  decoration: const BoxDecoration(
+                                    color: kSidebar,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    widget.channel.isDm
+                                        ? Icons.waving_hand_outlined
+                                        : Icons.tag,
+                                    size: 34,
+                                    color: kTextMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  widget.channel.isDm
+                                      ? 'Это начало вашей беседы'
+                                      : 'Добро пожаловать в #${widget.channel.name}',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  widget.channel.isDm
+                                      ? 'Напишите первое сообщение.'
+                                      : 'Это начало канала #${widget.channel.name}.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: kTextMuted,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                   )
                 : ListView.builder(
                     controller: _scroll,
@@ -1217,49 +1258,75 @@ class _TextChannelState extends State<_TextChannel> {
               ),
             ),
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    decoration: InputDecoration(
-                      hintText: widget.channel.isDm
-                          ? 'Написать в личные сообщения'
-                          : 'Написать в #${widget.channel.name}',
-                    ),
-                    onSubmitted: (_) => _send(),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Container(
+              decoration: BoxDecoration(
+                color: kInput,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    tooltip: 'Прикрепить файл',
+                    onPressed: (controller.sending || _picking)
+                        ? null
+                        : _pickAndSend,
+                    icon: _picking
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.attach_file, size: 20),
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: 'Прикрепить файл',
-                  onPressed: (controller.sending || _picking)
-                      ? null
-                      : _pickAndSend,
-                  icon: _picking
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.attach_file),
-                ),
-                IconButton.filled(
-                  onPressed: controller.sending ? null : _send,
-                  icon: controller.sending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send),
-                ),
-              ],
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      minLines: 1,
+                      maxLines: 5,
+                      textInputAction: TextInputAction.newline,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        height: 1.375,
+                        color: kTextPrimary,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: widget.channel.isDm
+                            ? 'Написать в личные сообщения'
+                            : 'Написать в #${widget.channel.name}',
+                        filled: false,
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ),
+                      ),
+                      onSubmitted: (_) => _send(),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Отправить',
+                    style: IconButton.styleFrom(
+                      backgroundColor: kAccent,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: kInput,
+                    ),
+                    onPressed: controller.sending ? null : _send,
+                    icon: controller.sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send, size: 18),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -1281,41 +1348,50 @@ class _MessageTile extends StatelessWidget {
         '${message.createdAt.minute.toString().padLeft(2, '0')}';
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CircleAvatar(
-            radius: 18,
-            backgroundColor: const Color(0xFF5865F2),
+            radius: 20,
+            backgroundColor: kAccent,
             child: Text(
               authorName.isEmpty
                   ? '?'
                   : authorName.substring(0, 1).toUpperCase(),
-              style: const TextStyle(fontSize: 13),
+              style: const TextStyle(fontSize: 14),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Text(
-                      authorName,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    Flexible(
+                      child: Text(
+                        authorName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Text(
                       time,
-                      style: const TextStyle(fontSize: 11, color: kTextMuted),
+                      style: const TextStyle(fontSize: 12, color: kTextMuted),
                     ),
                     if (message.isEdited) ...[
                       const SizedBox(width: 6),
                       const Text(
                         '(изменено)',
-                        style: TextStyle(fontSize: 11, color: kTextMuted),
+                        style: TextStyle(fontSize: 12, color: kTextMuted),
                       ),
                     ],
                   ],
@@ -1323,7 +1399,10 @@ class _MessageTile extends StatelessWidget {
                 if (message.content.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(message.content),
+                    child: Text(
+                      message.content,
+                      style: const TextStyle(fontSize: 15, height: 1.375),
+                    ),
                   ),
                 for (final attachment in message.attachments)
                   Padding(
@@ -1336,6 +1415,7 @@ class _MessageTile extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: kSidebar,
                         borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: kDivider),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,

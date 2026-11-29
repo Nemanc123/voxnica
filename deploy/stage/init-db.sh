@@ -34,7 +34,7 @@ for f in "$db_dir"/*.sql; do
     fi
     base=$(basename "$f")
     # Демо-данные не должны попадать в stage: это не миграция.
-    if [[ "$base" == "002_seed.sql" ]]; then
+    if [[ "$base" == *seed* ]]; then
         echo "skip demo seed $base"
         continue
     fi

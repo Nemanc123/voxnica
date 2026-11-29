@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
 
   stage_api:
-    image: voxnica_vds-api:1.0.21
+    image: voxnica_vds-api:1.0.21-stage-20261130
     container_name: dc_stage_api
     environment:
       HTTP_ADDR: "0.0.0.0:8080"

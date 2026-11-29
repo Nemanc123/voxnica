@@ -47,13 +47,13 @@ fi
 docker cp dc_vds_storage:/tmp/stage-iam.json "$tmpdir/iam.json" >/dev/null
 chmod 600 "$tmpdir/iam.json"
 
-python3 - "$tmpdir/iam.json" .env <<'PY'
+python3 - "$tmpdir/iam.json" .env /opt/voxnica/deploy/vds/.env <<'PY'
 import json
 import os
 import sys
 import tempfile
 
-iam_path, env_path = sys.argv[1], sys.argv[2]
+iam_path, env_path, prod_env = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(iam_path, encoding='utf-8') as f:
     data = json.load(f)
 
@@ -68,31 +68,42 @@ secret = credentials[0].get('secretKey')
 if not access or not secret:
     raise SystemExit('пустые accessKey/secretKey у stage')
 
-with open(env_path, encoding='utf-8') as f:
-    lines = f.readlines()
 
-seen_access = seen_secret = False
-new_lines = []
-for line in lines:
-    if line.startswith('STORAGE_ACCESS_KEY='):
-        new_lines.append('STORAGE_ACCESS_KEY=' + access + '\n')
-        seen_access = True
-    elif line.startswith('STORAGE_SECRET_KEY='):
-        new_lines.append('STORAGE_SECRET_KEY=' + secret + '\n')
-        seen_secret = True
-    else:
-        new_lines.append(line)
-if not seen_access:
-    new_lines.append('STORAGE_ACCESS_KEY=' + access + '\n')
-if not seen_secret:
-    new_lines.append('STORAGE_SECRET_KEY=' + secret + '\n')
+def update_env(path, access_key, secret_key):
+    with open(path, encoding='utf-8') as f:
+        lines = f.readlines()
 
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(env_path)), prefix='.env.')
-with os.fdopen(fd, 'w', encoding='utf-8') as f:
-    f.writelines(new_lines)
-os.chmod(tmp, 0o600)
-os.replace(tmp, env_path)
+    seen_access = seen_secret = False
+    new_lines = []
+    for line in lines:
+        if line.startswith(access_key + '='):
+            new_lines.append(access_key + '=' + access + '\n')
+            seen_access = True
+        elif line.startswith(secret_key + '='):
+            new_lines.append(secret_key + '=' + secret + '\n')
+            seen_secret = True
+        else:
+            new_lines.append(line)
+    if not seen_access:
+        new_lines.append(access_key + '=' + access + '\n')
+    if not seen_secret:
+        new_lines.append(secret_key + '=' + secret + '\n')
+
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix='.env.')
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.writelines(new_lines)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+update_env(env_path, 'STORAGE_ACCESS_KEY', 'STORAGE_SECRET_KEY')
 print('stage_s3_env_updated=1')
+
+if os.path.exists(prod_env):
+    update_env(prod_env, 'STAGE_STORAGE_ACCESS_KEY', 'STAGE_STORAGE_SECRET_KEY')
+    print('prod_s3_env_updated=1')
+else:
+    print('prod_env_missing=1')
 PY
 
 echo "stage S3 user ready; policy=voxnica-stage-stage-readwrite"

@@ -15,6 +15,21 @@
         "List",
         "Tagging"
       ]
+    },
+    {
+      "name": "stage",
+      "credentials": [
+        {
+          "accessKey": "${STAGE_STORAGE_ACCESS_KEY}",
+          "secretKey": "${STAGE_STORAGE_SECRET_KEY}"
+        }
+      ],
+      "actions": [
+        "Read:voxnica-stage",
+        "Write:voxnica-stage",
+        "List:voxnica-stage",
+        "Tagging:voxnica-stage"
+      ]
     }
   ]
 }

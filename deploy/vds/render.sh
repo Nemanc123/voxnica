@@ -23,7 +23,7 @@ envsubst '${LIVEKIT_API_KEY} ${LIVEKIT_API_SECRET} ${RTC_DOMAIN}' \
 envsubst '${API_DOMAIN} ${RTC_DOMAIN} ${S3_DOMAIN} ${CERT_NAME} ${STAGE_API_DOMAIN} ${STAGE_RTC_DOMAIN}' \
     < nginx.conf.template > runtime/nginx.conf
 
-envsubst '${STORAGE_ACCESS_KEY} ${STORAGE_SECRET_KEY}' \
+envsubst '${STORAGE_ACCESS_KEY} ${STORAGE_SECRET_KEY} ${STAGE_STORAGE_ACCESS_KEY} ${STAGE_STORAGE_SECRET_KEY}' \
     < seaweedfs-s3.json.template > runtime/seaweedfs-s3.json
 
 # Конфиги читают процессы внутри контейнеров под непривилегированными

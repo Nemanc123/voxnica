@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Отличия от production-сборки:
-      - API_URL по умолчанию https://stage.voxnica.su/api/v1;
+      - API_URL по умолчанию https://stage.voxnica.su:8443/api/v1;
       - APP_ENV=stage — отдельные ключи сессии и настроек;
       - AppId/папка/exe отдельные, production-клиент не закрывается.
 
@@ -20,7 +20,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$ApiUrl = 'https://stage.voxnica.su/api/v1',
+    [string]$ApiUrl = 'https://stage.voxnica.su:8443/api/v1',
     [switch]$SkipBuild,
     [string]$IsccPath
 )
@@ -71,15 +71,54 @@ Write-Host "Voxnica Stage $version"
 
 if (-not $SkipBuild) {
     Write-Host "сборка Flutter stage, API_URL=$ApiUrl, APP_ENV=stage"
+
+    # ProductName в VERSIONINFO задаёт каталог данных path_provider:
+    # company\product. Без этого stage и production делили бы
+    # %APPDATA%\Voxnica\Voxnica и могли затирать настройки друг друга.
+    $runnerRc = Join-Path $appDir 'windows\runner\Runner.rc'
+    if (-not (Test-Path $runnerRc)) { throw "нет $runnerRc" }
+    $originalRunner = [IO.File]::ReadAllText($runnerRc)
+    $patchedRunner = $originalRunner.Replace(
+        'VALUE "ProductName", "Voxnica"',
+        'VALUE "ProductName", "Voxnica Stage"'
+    )
+    $patchedRunner = $patchedRunner.Replace(
+        'VALUE "FileDescription", "Voxnica"',
+        'VALUE "FileDescription", "Voxnica Stage"'
+    )
+    if ($patchedRunner -eq $originalRunner) {
+        throw 'не удалось заменить ProductName в Runner.rc'
+    }
+
     Push-Location $appDir
     try {
+        [IO.File]::WriteAllText(
+            $runnerRc,
+            $patchedRunner,
+            [Text.UTF8Encoding]::new($false)
+        )
         flutter build windows --release `
             "--dart-define=API_URL=$ApiUrl" `
             "--dart-define=APP_ENV=stage"
         if ($LASTEXITCODE -ne 0) { throw "flutter build windows завершился с кодом $LASTEXITCODE" }
     }
     finally {
+        [IO.File]::WriteAllText(
+            $runnerRc,
+            $originalRunner,
+            [Text.UTF8Encoding]::new($false)
+        )
         Pop-Location
+    }
+}
+else {
+    $releaseExe = Join-Path $releaseDir 'voxnica.exe'
+    if (-not (Test-Path $releaseExe)) {
+        throw "нет $releaseExe — сначала соберите release/stage"
+    }
+    $product = (Get-Item $releaseExe).VersionInfo.ProductName
+    if ($product -ne 'Voxnica Stage') {
+        throw "Release собран не для stage (ProductName='$product'). Уберите -SkipBuild."
     }
 }
 

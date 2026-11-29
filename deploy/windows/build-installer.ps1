@@ -88,6 +88,16 @@ if (-not $SkipBuild) {
         Pop-Location
     }
 }
+else {
+    $releaseExe = Join-Path $releaseDir 'voxnica.exe'
+    if (-not (Test-Path $releaseExe)) {
+        throw "нет $releaseExe — сначала соберите release"
+    }
+    $product = (Get-Item $releaseExe).VersionInfo.ProductName
+    if ($product -ne 'Voxnica') {
+        throw "Release собран не для production (ProductName='$product'). Уберите -SkipBuild."
+    }
+}
 
 if (-not (Test-Path (Join-Path $releaseDir 'voxnica.exe'))) {
     throw "нет $releaseDir\voxnica.exe — сначала соберите release"

@@ -36,7 +36,7 @@ http {
     # ACME-челлендж и редирект на HTTPS.
     server {
         listen 80;
-        server_name ${API_DOMAIN} ${RTC_DOMAIN} ${S3_DOMAIN} ${STAGE_API_DOMAIN} ${STAGE_RTC_DOMAIN};
+        server_name ${API_DOMAIN} ${RTC_DOMAIN} ${S3_DOMAIN};
 
         location /.well-known/acme-challenge/ {
             root /var/www/certbot;
@@ -44,6 +44,33 @@ http {
 
         location / {
             return 301 https://$host$request_uri;
+        }
+    }
+
+    # Stage: ACME и редирект на отдельные TLS-порты.
+    server {
+        listen 80;
+        server_name ${STAGE_API_DOMAIN};
+
+        location /.well-known/acme-challenge/ {
+            root /var/www/certbot;
+        }
+
+        location / {
+            return 301 https://$host:8443$request_uri;
+        }
+    }
+
+    server {
+        listen 80;
+        server_name ${STAGE_RTC_DOMAIN};
+
+        location /.well-known/acme-challenge/ {
+            root /var/www/certbot;
+        }
+
+        location / {
+            return 301 https://$host:9443$request_uri;
         }
     }
 
@@ -89,57 +116,6 @@ http {
 
         location / {
             proxy_pass http://livekit:7880;
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection $connection_upgrade;
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_buffering off;
-            proxy_read_timeout 3600s;
-        }
-    }
-
-    # Stage API.
-    server {
-        listen 443 ssl;
-        server_name ${STAGE_API_DOMAIN};
-
-        ssl_certificate     /etc/letsencrypt/live/${STAGE_CERT_NAME}/fullchain.pem;
-        ssl_certificate_key /etc/letsencrypt/live/${STAGE_CERT_NAME}/privkey.pem;
-        ssl_protocols       TLSv1.2 TLSv1.3;
-        ssl_session_cache   shared:SSL:10m;
-
-        client_max_body_size 2m;
-
-        location / {
-            proxy_pass http://dc_stage_api:8080;
-            proxy_http_version 1.1;
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $scheme;
-
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection $connection_upgrade;
-
-            proxy_buffering off;
-            proxy_read_timeout 3600s;
-            proxy_send_timeout 3600s;
-        }
-    }
-
-    # Stage LiveKit: сигналинг WebSocket.
-    server {
-        listen 443 ssl;
-        server_name ${STAGE_RTC_DOMAIN};
-
-        ssl_certificate     /etc/letsencrypt/live/${STAGE_CERT_NAME}/fullchain.pem;
-        ssl_certificate_key /etc/letsencrypt/live/${STAGE_CERT_NAME}/privkey.pem;
-        ssl_protocols       TLSv1.2 TLSv1.3;
-        ssl_session_cache   shared:SSL:10m;
-
-        location / {
-            proxy_pass http://dc_stage_livekit:7880;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;

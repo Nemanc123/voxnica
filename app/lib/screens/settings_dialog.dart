@@ -40,6 +40,17 @@ Future<void> openSettings(
   );
 }
 
+/// Открывает проверку микрофона из звонка, не уводя в общие настройки.
+Future<void> openMicTest(
+  BuildContext context,
+  AppController controller,
+) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _MicTestDialog(controller: controller),
+  );
+}
+
 class SettingsDialog extends StatefulWidget {
   const SettingsDialog({
     super.key,

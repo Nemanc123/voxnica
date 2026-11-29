@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
 
   stage_api:
-    image: voxnica_vds-api:latest
+    image: voxnica_vds-api:1.0.21
     container_name: dc_stage_api
     environment:
       HTTP_ADDR: "0.0.0.0:8080"
@@ -43,7 +43,7 @@ services:
       STORAGE_ACCESS_KEY: "${STORAGE_ACCESS_KEY}"
       STORAGE_SECRET_KEY: "${STORAGE_SECRET_KEY}"
       STORAGE_BUCKET: "${STAGE_STORAGE_BUCKET}"
-      LIVEKIT_URL: "wss://${STAGE_RTC_DOMAIN}"
+      LIVEKIT_URL: "wss://${STAGE_RTC_DOMAIN}:9443"
       LIVEKIT_API_KEY: "${LIVEKIT_API_KEY}"
       LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET}"
       LIVEKIT_TOKEN_TTL: "10m"
@@ -84,6 +84,22 @@ services:
       - voxnica_vds_certs:/etc/letsencrypt:ro
       - ./turn-nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
+      - stage_livekit
+    networks:
+      - voxnica_vds_default
+    restart: unless-stopped
+
+  stage_nginx:
+    image: nginx:stable-alpine
+    container_name: dc_stage_nginx
+    ports:
+      - "8443:8443"
+      - "9443:9443"
+    volumes:
+      - voxnica_vds_certs:/etc/letsencrypt:ro
+      - ./runtime/nginx-stage.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - stage_api
       - stage_livekit
     networks:
       - voxnica_vds_default

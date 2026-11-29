@@ -1808,6 +1808,7 @@ class _DmCallPaneState extends State<_DmCallPane> {
         return Column(
           children: [
             SizedBox(
+              key: const ValueKey('dm-call-stage'),
               height: callHeight,
               child: _ActiveCall(
                 controller: widget.controller,
@@ -1820,6 +1821,7 @@ class _DmCallPaneState extends State<_DmCallPane> {
             MouseRegion(
               cursor: SystemMouseCursors.resizeUpDown,
               child: GestureDetector(
+                key: const ValueKey('dm-call-splitter'),
                 behavior: HitTestBehavior.opaque,
                 onVerticalDragUpdate: (details) {
                   final next = (callHeight + details.delta.dy) / maxHeight;
@@ -2223,11 +2225,17 @@ class _CallControls extends StatelessWidget {
                   child: Text('Проверка микрофона'),
                 ),
               ],
-              onSelected: (_) => openSettings(
-                context,
-                controller,
-                section: SettingsSection.voice,
-              ),
+              onSelected: (value) {
+                if (value == 'test') {
+                  openMicTest(context, controller);
+                } else {
+                  openSettings(
+                    context,
+                    controller,
+                    section: SettingsSection.voice,
+                  );
+                }
+              },
             ),
           ]),
           _group([

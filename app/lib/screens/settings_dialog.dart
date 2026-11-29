@@ -6,6 +6,7 @@ import 'package:livekit_client/livekit_client.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../core/app_log.dart';
 import '../core/version.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
@@ -21,10 +22,8 @@ Future<void> openSettings(
   if (wide) {
     await showDialog<void>(
       context: context,
-      builder: (_) => SettingsDialog(
-        controller: controller,
-        initialSection: section,
-      ),
+      builder: (_) =>
+          SettingsDialog(controller: controller, initialSection: section),
     );
     return;
   }
@@ -41,10 +40,7 @@ Future<void> openSettings(
 }
 
 /// Открывает проверку микрофона из звонка, не уводя в общие настройки.
-Future<void> openMicTest(
-  BuildContext context,
-  AppController controller,
-) async {
+Future<void> openMicTest(BuildContext context, AppController controller) async {
   await showDialog<void>(
     context: context,
     builder: (_) => _MicTestDialog(controller: controller),
@@ -74,7 +70,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget build(BuildContext context) {
     final content = switch (_section) {
       SettingsSection.voice => _VoiceSettings(controller: widget.controller),
-      SettingsSection.account => _AccountSettings(controller: widget.controller),
+      SettingsSection.account => _AccountSettings(
+        controller: widget.controller,
+      ),
       SettingsSection.about => _AboutSettings(controller: widget.controller),
     };
 
@@ -201,10 +199,7 @@ class _SettingsSidebar extends StatelessWidget {
                         user == null ? '' : '@${user.username}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: kTextMuted,
-                        ),
+                        style: const TextStyle(fontSize: 11, color: kTextMuted),
                       ),
                     ],
                   ),
@@ -358,9 +353,8 @@ class _VoiceSettingsState extends State<_VoiceSettings> {
                   label: 'Устройство ввода',
                   devices: voice.audioInputs,
                   selectedId: voice.selectedMicId,
-                  onChanged: (device) => unawaited(
-                    voice.selectMicrophone(device),
-                  ),
+                  onChanged: (device) =>
+                      unawaited(voice.selectMicrophone(device)),
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -379,9 +373,8 @@ class _VoiceSettingsState extends State<_VoiceSettings> {
                     style: TextStyle(fontSize: 11, color: kTextMuted),
                   ),
                   value: voice.noiseSuppression,
-                  onChanged: (value) => unawaited(
-                    voice.setNoiseSuppression(value),
-                  ),
+                  onChanged: (value) =>
+                      unawaited(voice.setNoiseSuppression(value)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -391,9 +384,8 @@ class _VoiceSettingsState extends State<_VoiceSettings> {
                     style: TextStyle(fontSize: 11, color: kTextMuted),
                   ),
                   value: voice.autoGainControl,
-                  onChanged: (value) => unawaited(
-                    voice.setAutoGainControl(value),
-                  ),
+                  onChanged: (value) =>
+                      unawaited(voice.setAutoGainControl(value)),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -403,16 +395,16 @@ class _VoiceSettingsState extends State<_VoiceSettings> {
                     style: TextStyle(fontSize: 11, color: kTextMuted),
                   ),
                   value: voice.echoCancellation,
-                  onChanged: (value) => unawaited(
-                    voice.setEchoCancellation(value),
-                  ),
+                  onChanged: (value) =>
+                      unawaited(voice.setEchoCancellation(value)),
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
                     onPressed: () => showDialog<void>(
                       context: context,
-                      builder: (_) => _MicTestDialog(controller: widget.controller),
+                      builder: (_) =>
+                          _MicTestDialog(controller: widget.controller),
                     ),
                     icon: const Icon(Icons.mic, size: 18),
                     label: const Text('Проверить микрофон'),
@@ -441,9 +433,8 @@ class _VoiceSettingsState extends State<_VoiceSettings> {
                     label: 'Устройство вывода',
                     devices: voice.audioOutputs,
                     selectedId: voice.selectedOutputId,
-                    onChanged: (device) => unawaited(
-                      voice.selectAudioOutput(device),
-                    ),
+                    onChanged: (device) =>
+                        unawaited(voice.selectAudioOutput(device)),
                   ),
                 const SizedBox(height: 12),
                 Row(
@@ -499,7 +490,9 @@ class _DeviceDropdown extends StatelessWidget {
           DropdownMenuItem(
             value: device.deviceId,
             child: Text(
-              device.label.isEmpty ? 'Устройство ${device.deviceId}' : device.label,
+              device.label.isEmpty
+                  ? 'Устройство ${device.deviceId}'
+                  : device.label,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -537,10 +530,7 @@ class _SettingsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
             ...children,
           ],
@@ -607,7 +597,9 @@ class _CameraSettingsState extends State<_CameraSettings> {
     });
 
     try {
-      final track = await LocalVideoTrack.createCameraTrack(voice.cameraOptions);
+      final track = await LocalVideoTrack.createCameraTrack(
+        voice.cameraOptions,
+      );
       if (!mounted) {
         unawaited(track.dispose());
         return;
@@ -661,9 +653,7 @@ class _CameraSettingsState extends State<_CameraSettings> {
           title: 'Камера',
           children: [
             Text(
-              voice.connected
-                  ? 'Настройки применятся к текущему звонку.'
-                  : 'Превью включит камеру только на время настроек. В звонке настройки применятся при включении камеры.',
+              voice.connected ? 'Настройки применятся к текущему звонку.' : 'Превью включит камеру только на время настроек. В звонке настройки применятся при включении камеры.',
               style: const TextStyle(fontSize: 12, color: kTextMuted),
             ),
             const SizedBox(height: 12),
@@ -724,9 +714,8 @@ class _CameraSettingsState extends State<_CameraSettings> {
                 label: 'Устройство',
                 devices: devices,
                 selectedId: voice.selectedCameraId,
-                onChanged: (device) => unawaited(
-                  _apply(() => voice.selectCamera(device)),
-                ),
+                onChanged: (device) =>
+                    unawaited(_apply(() => voice.selectCamera(device))),
               ),
             Align(
               alignment: Alignment.centerLeft,
@@ -758,9 +747,8 @@ class _CameraSettingsState extends State<_CameraSettings> {
                 ButtonSegment(value: 30, label: Text('30 fps')),
               ],
               selected: {voice.cameraFps},
-              onSelectionChanged: (value) => unawaited(
-                _apply(() => voice.setCameraFps(value.first)),
-              ),
+              onSelectionChanged: (value) =>
+                  unawaited(_apply(() => voice.setCameraFps(value.first))),
             ),
             const SizedBox(height: 8),
             SwitchListTile(
@@ -771,8 +759,7 @@ class _CameraSettingsState extends State<_CameraSettings> {
                 style: TextStyle(fontSize: 11, color: kTextMuted),
               ),
               value: voice.mirrorPreview,
-              onChanged: (value) =>
-                  unawaited(voice.setMirrorPreview(value)),
+              onChanged: (value) => unawaited(voice.setMirrorPreview(value)),
             ),
           ],
         );
@@ -853,14 +840,13 @@ class _AccountSettingsState extends State<_AccountSettings> {
       await _loadSessions();
     } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Не удалось завершить сессию')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось завершить сессию')),
+      );
     } finally {
       if (mounted) setState(() => _revokingID = null);
     }
@@ -902,9 +888,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Пароль изменён'),
-          content: const Text(
-            'Все сессии завершены. Войдите с новым паролем.',
-          ),
+          content: const Text('Все сессии завершены. Войдите с новым паролем.'),
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(context).pop(),
@@ -1268,6 +1252,38 @@ class _AboutSettings extends StatelessWidget {
             const SizedBox(height: 12),
             _InfoRow(label: 'Версия', value: 'v$kAppVersion'),
             _InfoRow(label: 'Сервер', value: controller.api.baseUrl),
+            if (AppLog.enabled) ...[
+              _InfoRow(label: 'Лог', value: AppLog.path ?? 'ещё не создан'),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final log = AppLog.readTail();
+                  if (log == null || log.trim().isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Лог пока пуст')),
+                    );
+                    return;
+                  }
+                  await Clipboard.setData(ClipboardData(text: log));
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Лог скопирован')),
+                  );
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('Скопировать лог ошибок'),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  AppLog.clear();
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('Лог очищен')));
+                },
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Очистить лог'),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 16),

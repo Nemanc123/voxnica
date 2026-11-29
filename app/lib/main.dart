@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
+import 'core/app_log.dart';
 import 'screens/auth_screen.dart';
 import 'screens/channel_screen.dart';
 import 'screens/home_screen.dart';
@@ -9,7 +13,30 @@ import 'widgets/incoming_call_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const VoxnicaApp());
+
+  runZonedGuarded(
+    () async {
+      await AppLog.init();
+
+      FlutterError.onError = (details) {
+        AppLog.error(
+          details.exception,
+          details.stack,
+          context: details.context?.toDescription() ?? 'flutter',
+        );
+        FlutterError.presentError(details);
+      };
+      PlatformDispatcher.instance.onError = (error, stack) {
+        AppLog.error(error, stack, context: 'platform');
+        return true;
+      };
+
+      runApp(const VoxnicaApp());
+    },
+    (error, stack) {
+      AppLog.error(error, stack, context: 'zone');
+    },
+  );
 }
 
 class VoxnicaApp extends StatefulWidget {

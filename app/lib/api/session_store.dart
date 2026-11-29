@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/config.dart';
 import 'models.dart';
 
 /// Хранилище сессии.
@@ -10,17 +11,27 @@ import 'models.dart';
 /// на Android — Keystore, на iOS — Keychain. Пароль в открытом виде
 /// на диск не попадает.
 ///
+/// Ключ зависит от `APP_ENV`: production, stage и dev не должны
+/// разлогинивать друг друга на одной машине.
+///
 /// `SessionStore.memory()` нужен тестам: в `flutter test` плагинов нет.
 class SessionStore {
-  SessionStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+  SessionStore({FlutterSecureStorage? storage, String? namespace})
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _namespace = namespace ?? kAppEnv;
 
-  SessionStore.memory() : _storage = null;
+  SessionStore.memory()
+    : _storage = null,
+      _namespace = kAppEnv;
 
-  static const _key = 'auth_session';
+  static const _baseKey = 'auth_session';
 
   final FlutterSecureStorage? _storage;
+  final String _namespace;
   AuthSession? _cached;
+
+  String get _key =>
+      _namespace == 'prod' ? _baseKey : '${_baseKey}_$_namespace';
 
   Future<AuthSession?> load() async {
     if (_cached != null) return _cached;

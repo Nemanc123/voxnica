@@ -971,7 +971,7 @@ class ChannelPane extends StatelessWidget {
               controller.voice.channelId == channel.id &&
               controller.voice.connected;
           if (inCall) {
-            return _VoicePanel(controller: controller, channel: channel);
+            return _DmCallPane(controller: controller, channel: channel);
           }
           return _TextChannel(controller: controller, channel: channel);
         },
@@ -1490,6 +1490,15 @@ class _VoicePanel extends StatelessWidget {
         final voice = controller.voice;
         final inThisChannel = voice.channelId == channel.id && voice.connected;
 
+        if (inThisChannel) {
+          return _ActiveCall(
+            controller: controller,
+            voice: voice,
+            channel: channel,
+            onScreenShare: () => _toggleScreenShare(context),
+          );
+        }
+
         return ColoredBox(
           color: kBackground,
           child: Column(
@@ -1738,6 +1747,638 @@ class _VoicePanel extends StatelessWidget {
       },
     );
   }
+}
+
+class _DmCallPane extends StatefulWidget {
+  const _DmCallPane({required this.controller, required this.channel});
+
+  final AppController controller;
+  final Channel channel;
+
+  @override
+  State<_DmCallPane> createState() => _DmCallPaneState();
+}
+
+class _DmCallPaneState extends State<_DmCallPane> {
+  double _fraction = 0.55;
+
+  Future<void> _toggleScreenShare() async {
+    final voice = widget.controller.voice;
+    if (voice.screenSharing) {
+      await voice.toggleScreenShare();
+      return;
+    }
+
+    String? sourceId;
+    if (lkPlatformIsDesktop()) {
+      final source = await showDialog<DesktopCapturerSource>(
+        context: context,
+        builder: (_) => ScreenSelectDialog(
+          titleText: 'Что показать?',
+          screenTabText: 'Весь экран',
+          windowTabText: 'Окно',
+          cancelText: 'Отмена',
+          shareText: 'Показать',
+        ),
+      );
+      if (source == null) return;
+      sourceId = source.id;
+    }
+
+    await voice.toggleScreenShare(sourceId: sourceId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxHeight = constraints.maxHeight;
+        if (maxHeight <= 0) {
+          return const SizedBox.shrink();
+        }
+
+        final minHeight = 220.0.clamp(0.0, maxHeight).toDouble();
+        final maxCallHeight = (maxHeight - 180)
+            .clamp(minHeight, maxHeight)
+            .toDouble();
+        final callHeight = (_fraction * maxHeight)
+            .clamp(minHeight, maxCallHeight)
+            .toDouble();
+
+        return Column(
+          children: [
+            SizedBox(
+              height: callHeight,
+              child: _ActiveCall(
+                controller: widget.controller,
+                voice: widget.controller.voice,
+                channel: widget.channel,
+                showHeader: false,
+                onScreenShare: _toggleScreenShare,
+              ),
+            ),
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeUpDown,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragUpdate: (details) {
+                  final next = (callHeight + details.delta.dy) / maxHeight;
+                  setState(() {
+                    _fraction = next
+                        .clamp(minHeight / maxHeight, maxCallHeight / maxHeight)
+                        .toDouble();
+                  });
+                },
+                child: Container(
+                  height: 12,
+                  color: const Color(0xFF1E1F22),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 44,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF4E5058),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: _TextChannel(
+                controller: widget.controller,
+                channel: widget.channel,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ActiveCall extends StatelessWidget {
+  const _ActiveCall({
+    required this.controller,
+    required this.voice,
+    required this.channel,
+    required this.onScreenShare,
+    this.showHeader = true,
+  });
+
+  final AppController controller;
+  final VoiceController voice;
+  final Channel channel;
+  final Future<void> Function() onScreenShare;
+  final bool showHeader;
+
+  @override
+  Widget build(BuildContext context) {
+    final people = _callPeople(controller, voice);
+    final error = voice.error ?? controller.callNotice;
+
+    return ColoredBox(
+      color: Colors.black,
+      child: Column(
+        children: [
+          if (showHeader)
+            Container(
+              height: 56,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: Color(0xFF1E1F22))),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.call, size: 18, color: kTextMuted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      channel.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${people.length} ${_peopleWord(people.length)}',
+                    style: const TextStyle(fontSize: 12, color: kTextMuted),
+                  ),
+                ],
+              ),
+            ),
+          if (error != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: kSidebar,
+              child: Text(
+                error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: kDanger, fontSize: 12),
+              ),
+            ),
+          Expanded(
+            child: _CallStage(
+              controller: controller,
+              voice: voice,
+            ),
+          ),
+          _CallControls(
+            controller: controller,
+            voice: voice,
+            onScreenShare: onScreenShare,
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+class _CallStage extends StatelessWidget {
+  const _CallStage({
+    required this.controller,
+    required this.voice,
+  });
+
+  final AppController controller;
+  final VoiceController voice;
+
+  @override
+  Widget build(BuildContext context) {
+    final screens = voice.screenShareTiles;
+    if (screens.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: screens.length == 1
+              ? _ScreenShareTile(tile: screens.first, expanded: true)
+              : GridView.builder(
+                  padding: EdgeInsets.zero,
+                  gridDelegate:
+                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 620,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 16 / 9,
+                      ),
+                  itemCount: screens.length,
+                  itemBuilder: (context, index) =>
+                      _ScreenShareTile(tile: screens[index], expanded: true),
+                ),
+        ),
+      );
+    }
+
+    final cameras = voice.cameraTiles;
+    if (cameras.isNotEmpty) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 1100
+              ? 2
+              : constraints.maxWidth >= 620
+              ? 2
+              : 1;
+          final rows = (cameras.length / columns).ceil();
+          return GridView.builder(
+            padding: const EdgeInsets.all(12),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: rows == 1 ? 16 / 9 : 1.45,
+            ),
+            itemCount: cameras.length,
+            itemBuilder: (context, index) => _CameraTile(tile: cameras[index]),
+          );
+        },
+      );
+    }
+
+    final people = _callPeople(controller, voice);
+    if (people.isEmpty) {
+      return const Center(
+        child: Text('Подключение…', style: TextStyle(color: kTextMuted)),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = people.length <= 2
+            ? 112.0
+            : people.length <= 4
+            ? 88.0
+            : 64.0;
+        return Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 40,
+              runSpacing: 28,
+              children: [
+                for (final person in people)
+                  _CallAvatar(person: person, size: size),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CallAvatar extends StatelessWidget {
+  const _CallAvatar({required this.person, required this.size});
+
+  final _CallPerson person;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _avatarColor(person.id),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: person.speaking ? kOnline : Colors.transparent,
+              width: 4,
+            ),
+          ),
+          child: Text(
+            person.name.isEmpty
+                ? '?'
+                : person.name.substring(0, 1).toUpperCase(),
+            style: TextStyle(
+              fontSize: size * 0.36,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          person.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (person.muted)
+              const Icon(Icons.mic_off, size: 14, color: kDanger),
+            if (person.muted && person.deafened) const SizedBox(width: 4),
+            if (person.deafened)
+              const Icon(Icons.volume_off, size: 14, color: kDanger),
+            if (!person.muted && !person.deafened && person.speaking)
+              const Text(
+                'говорит',
+                style: TextStyle(fontSize: 11, color: kOnline),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _CameraTile extends StatelessWidget {
+  const _CameraTile({required this.tile});
+
+  final VideoTile tile;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          VideoTrackRenderer(tile.track, fit: VideoViewFit.cover),
+          Positioned(
+            left: 8,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                tile.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CallControls extends StatelessWidget {
+  const _CallControls({
+    required this.controller,
+    required this.voice,
+    required this.onScreenShare,
+  });
+
+  final AppController controller;
+  final VoiceController voice;
+  final Future<void> Function() onScreenShare;
+
+  Widget _group(List<Widget> children) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1F22),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+
+  Widget _button({
+    required IconData icon,
+    required String tooltip,
+    VoidCallback? onPressed,
+    bool active = false,
+    Color activeColor = kDanger,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      style: IconButton.styleFrom(
+        backgroundColor: active ? activeColor : Colors.transparent,
+        foregroundColor: active ? Colors.white : kTextPrimary,
+        disabledForegroundColor: kTextMuted.withValues(alpha: 0.4),
+        minimumSize: const Size(40, 40),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      ),
+    );
+  }
+
+  PopupMenuButton<String> _menu({
+    required String tooltip,
+    required List<PopupMenuEntry<String>> items,
+    required ValueChanged<String> onSelected,
+    Widget? icon,
+  }) {
+    return PopupMenuButton<String>(
+      tooltip: tooltip,
+      icon: icon ?? const Icon(Icons.arrow_drop_down, size: 18),
+      color: const Color(0xFF111214),
+      onSelected: onSelected,
+      itemBuilder: (_) => items,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          _group([
+            _button(
+              icon: voice.micEnabled ? Icons.mic : Icons.mic_off,
+              tooltip: voice.micEnabled
+                  ? 'Выключить микрофон'
+                  : 'Включить микрофон',
+              onPressed: voice.toggleMicrophone,
+              active: !voice.micEnabled,
+            ),
+            _menu(
+              tooltip: 'Настройки микрофона',
+              items: const [
+                PopupMenuItem(
+                  value: 'voice',
+                  child: Text('Настройки голоса'),
+                ),
+                PopupMenuItem(
+                  value: 'test',
+                  child: Text('Проверка микрофона'),
+                ),
+              ],
+              onSelected: (_) => openSettings(
+                context,
+                controller,
+                section: SettingsSection.voice,
+              ),
+            ),
+          ]),
+          _group([
+            _button(
+              icon: voice.deafened ? Icons.volume_off : Icons.headset,
+              tooltip: voice.deafened ? 'Включить звук' : 'Оглушить',
+              onPressed: voice.toggleDeafen,
+              active: voice.deafened,
+            ),
+            _button(
+              icon: Icons.settings,
+              tooltip: 'Настройки голоса',
+              onPressed: () => openSettings(
+                context,
+                controller,
+                section: SettingsSection.voice,
+              ),
+            ),
+          ]),
+          _group([
+            if (voice.canVideo)
+              _button(
+                icon: voice.cameraEnabled
+                    ? Icons.videocam
+                    : Icons.videocam_off,
+                tooltip: voice.cameraEnabled
+                    ? 'Выключить камеру'
+                    : 'Включить камеру',
+                onPressed: voice.toggleCamera,
+                active: voice.cameraEnabled,
+                activeColor: kGreen,
+              ),
+            if (voice.canScreenShare)
+              _button(
+                icon: Icons.screen_share,
+                tooltip: voice.screenSharing
+                    ? 'Остановить показ'
+                    : 'Показать экран',
+                onPressed: () => onScreenShare(),
+                active: voice.screenSharing,
+                activeColor: kGreen,
+              ),
+            _menu(
+              tooltip: 'Ещё',
+              icon: const Icon(Icons.more_horiz, size: 20),
+              items: const [
+                PopupMenuItem(
+                  value: 'voice',
+                  child: Text('Настройки голоса'),
+                ),
+                PopupMenuItem(
+                  value: 'about',
+                  child: Text('О приложении'),
+                ),
+              ],
+              onSelected: (value) => openSettings(
+                context,
+                controller,
+                section: value == 'about'
+                    ? SettingsSection.about
+                    : SettingsSection.voice,
+              ),
+            ),
+          ]),
+          IconButton(
+            tooltip: 'Покинуть звонок',
+            onPressed: controller.leaveVoice,
+            icon: const Icon(Icons.call_end, size: 22),
+            style: IconButton.styleFrom(
+              backgroundColor: kDanger,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(48, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CallPerson {
+  const _CallPerson({
+    required this.id,
+    required this.name,
+    required this.speaking,
+    required this.muted,
+    required this.deafened,
+  });
+
+  final String id;
+  final String name;
+  final bool speaking;
+  final bool muted;
+  final bool deafened;
+}
+
+List<_CallPerson> _callPeople(AppController controller, VoiceController voice) {
+  final self = controller.user;
+  final people = <_CallPerson>[];
+
+  if (self != null) {
+    people.add(
+      _CallPerson(
+        id: self.id,
+        name: self.name,
+        speaking: voice.isSpeaking(self.id),
+        muted: !voice.micEnabled,
+        deafened: voice.deafened,
+      ),
+    );
+  }
+
+  for (final participant in voice.participants) {
+    if (self != null && participant.userId == self.id) continue;
+    people.add(
+      _CallPerson(
+        id: participant.userId,
+        name: participant.name,
+        speaking: voice.isSpeaking(participant.userId),
+        muted: participant.selfMute,
+        deafened: participant.selfDeaf,
+      ),
+    );
+  }
+
+  return people;
+}
+
+Color _avatarColor(String id) {
+  const palette = [
+    Color(0xFF5865F2),
+    Color(0xFF3BA55D),
+    Color(0xFFFAA61A),
+    Color(0xFFED4245),
+    Color(0xFFEB459E),
+    Color(0xFF00A8FC),
+  ];
+  return palette[id.hashCode.abs() % palette.length];
+}
+
+String _peopleWord(int count) {
+  final mod10 = count % 10;
+  final mod100 = count % 100;
+  if (mod10 == 1 && mod100 != 11) return 'участник';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return 'участника';
+  }
+  return 'участников';
 }
 
 class _VideoStrip extends StatelessWidget {

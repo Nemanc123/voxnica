@@ -1,5 +1,17 @@
 import 'package:flutter/foundation.dart';
 
+/// Окружение сборки: `prod`, `stage` или `dev`.
+///
+/// Задаётся при сборке:
+///   flutter build windows --dart-define=APP_ENV=stage
+///
+/// Влияет на ключи хранения сессии и настроек, чтобы три контура
+/// не перетирали друг друга на одной машине.
+const String kAppEnv = String.fromEnvironment(
+  'APP_ENV',
+  defaultValue: 'prod',
+);
+
 /// Адрес API.
 ///
 /// Переопределяется при сборке:

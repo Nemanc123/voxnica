@@ -77,6 +77,54 @@ void main() {
     expect(api.isAuthenticated, isFalse);
   });
 
+  test('ошибка сети при refresh не разлогинивает', () async {
+    final api = await buildClient(
+      handler: (request) async {
+        if (request.url.path.endsWith('/auth/refresh')) {
+          return http.Response(
+            jsonEncode({
+              'error': {'code': 'server_error', 'message': 'try later'},
+            }),
+            503,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'error': {'code': 'unauthorized', 'message': 'expired'},
+          }),
+          401,
+        );
+      },
+    );
+
+    await expectLater(api.listGuilds(), throwsA(isA<ApiException>()));
+    expect(api.isAuthenticated, isTrue);
+  });
+
+  test('отозванный refresh разлогинивает', () async {
+    final api = await buildClient(
+      handler: (request) async {
+        if (request.url.path.endsWith('/auth/refresh')) {
+          return http.Response(
+            jsonEncode({
+              'error': {'code': 'invalid_session', 'message': 'revoked'},
+            }),
+            401,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'error': {'code': 'unauthorized', 'message': 'expired'},
+          }),
+          401,
+        );
+      },
+    );
+
+    await expectLater(api.listGuilds(), throwsA(isA<ApiException>()));
+    expect(api.isAuthenticated, isFalse);
+  });
+
   test('запрос не висит вечно при молчащем сервере', () async {
     final api = await buildClient(
       requestTimeout: const Duration(milliseconds: 50),

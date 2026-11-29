@@ -1,0 +1,101 @@
+﻿<#
+.SYNOPSIS
+    Собирает stage-сборку Voxnica для Windows и отдельный установщик.
+
+.DESCRIPTION
+    Отличия от production-сборки:
+      - API_URL по умолчанию https://stage.voxnica.su/api/v1;
+      - APP_ENV=stage — отдельные ключи сессии и настроек;
+      - AppId/папка/exe отдельные, production-клиент не закрывается.
+
+.PARAMETER ApiUrl
+    Адрес stage API.
+
+.PARAMETER SkipBuild
+    Не пересобирать Flutter, взять уже готовый build\windows\x64\runner\Release.
+
+.PARAMETER IsccPath
+    Путь к ISCC.exe.
+#>
+
+[CmdletBinding()]
+param(
+    [string]$ApiUrl = 'https://stage.voxnica.su/api/v1',
+    [switch]$SkipBuild,
+    [string]$IsccPath
+)
+
+$ErrorActionPreference = 'Stop'
+
+$root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$appDir = Join-Path $root 'app'
+$pubspec = Join-Path $appDir 'pubspec.yaml'
+$releaseDir = Join-Path $appDir 'build\windows\x64\runner\Release'
+$issFile = Join-Path $PSScriptRoot 'voxnica-stage.iss'
+$distDir = Join-Path $root 'dist'
+
+function Get-AppVersion {
+    param([string]$Path)
+
+    $line = Select-String -Path $Path -Pattern '^version:\s*(\S+)' | Select-Object -First 1
+    if (-not $line) { throw "в $Path нет строки version:" }
+
+    return $line.Matches[0].Groups[1].Value.Split('+')[0]
+}
+
+function Find-Iscc {
+    param([string]$Explicit)
+
+    if ($Explicit) {
+        if (-not (Test-Path $Explicit)) { throw "ISCC.exe не найден: $Explicit" }
+        return $Explicit
+    }
+
+    $candidates = @(
+        'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+        'C:\Program Files\Inno Setup 6\ISCC.exe',
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+
+    $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+
+    throw 'ISCC.exe не найден. Установите Inno Setup 6: winget install -e --id JRSoftware.InnoSetup'
+}
+
+$version = Get-AppVersion -Path $pubspec
+Write-Host "Voxnica Stage $version"
+
+if (-not $SkipBuild) {
+    Write-Host "сборка Flutter stage, API_URL=$ApiUrl, APP_ENV=stage"
+    Push-Location $appDir
+    try {
+        flutter build windows --release `
+            "--dart-define=API_URL=$ApiUrl" `
+            "--dart-define=APP_ENV=stage"
+        if ($LASTEXITCODE -ne 0) { throw "flutter build windows завершился с кодом $LASTEXITCODE" }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+if (-not (Test-Path (Join-Path $releaseDir 'voxnica.exe'))) {
+    throw "нет $releaseDir\voxnica.exe — сначала соберите release/stage"
+}
+
+$iscc = Find-Iscc -Explicit $IsccPath
+New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+
+Write-Host "Inno Setup: $iscc"
+& $iscc "/DAppVersion=$version" $issFile
+if ($LASTEXITCODE -ne 0) { throw "ISCC завершился с кодом $LASTEXITCODE" }
+
+$setup = Join-Path $distDir "VoxnicaStageSetup-$version.exe"
+if (-not (Test-Path $setup)) { throw "установщик не появился: $setup" }
+
+$sizeMb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+Write-Host "готово: $setup ($sizeMb МБ)"

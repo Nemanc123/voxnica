@@ -525,8 +525,16 @@ class ApiClient {
       final session = AuthSession.fromJson(json);
       await _setSession(session);
       return true;
+    } on ApiException catch (error) {
+      // Только явный отказ сервера означает, что refresh больше не годится.
+      // Таймаут или 5xx — это сеть; сессию сохраняем, иначе плохой канал
+      // разлогинивает пользователя.
+      if (error.status == 401 || error.status == 403) {
+        await _clearSession();
+      }
+      return false;
     } catch (_) {
-      await _clearSession();
+      // Сетевая ошибка без ответа сервера: сессию не трогаем.
       return false;
     }
   }

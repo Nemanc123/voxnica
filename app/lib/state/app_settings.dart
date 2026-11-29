@@ -1,10 +1,19 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/config.dart';
+
 /// Пользовательские настройки, которые переживают перезапуск приложения.
 ///
 /// Здесь только несекретные параметры: устройства, обработка звука, громкость.
 /// Токены и пароли остаются в `SessionStore`.
+///
+/// В stage/dev-сборках ключи получают суффикс окружения, чтобы настройки
+/// разных контуров не перетирали друг друга на одной машине.
 class AppSettings {
+  AppSettings({this.namespace = kAppEnv});
+
+  final String namespace;
+
   static const _micKey = 'settings.mic_device_id';
   static const _outputKey = 'settings.output_device_id';
   static const _noiseKey = 'settings.noise_suppression';
@@ -27,39 +36,45 @@ class AppSettings {
   int cameraFps = 30;
   bool mirrorPreview = true;
 
+  String _key(String base) =>
+      namespace == 'prod' ? base : '$base.$namespace';
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    micDeviceId = prefs.getString(_micKey);
-    outputDeviceId = prefs.getString(_outputKey);
-    noiseSuppression = prefs.getBool(_noiseKey) ?? true;
-    autoGainControl = prefs.getBool(_agcKey) ?? true;
-    echoCancellation = prefs.getBool(_echoKey) ?? true;
-    outputVolume = (prefs.getDouble(_volumeKey) ?? 1.0)
+    micDeviceId = prefs.getString(_key(_micKey));
+    outputDeviceId = prefs.getString(_key(_outputKey));
+    noiseSuppression = prefs.getBool(_key(_noiseKey)) ?? true;
+    autoGainControl = prefs.getBool(_key(_agcKey)) ?? true;
+    echoCancellation = prefs.getBool(_key(_echoKey)) ?? true;
+    outputVolume = (prefs.getDouble(_key(_volumeKey)) ?? 1.0)
         .clamp(0.0, 1.0)
         .toDouble();
-    cameraDeviceId = prefs.getString(_cameraKey);
-    cameraResolution = prefs.getString(_cameraResolutionKey) == '1080p'
+    cameraDeviceId = prefs.getString(_key(_cameraKey));
+    cameraResolution = prefs.getString(_key(_cameraResolutionKey)) == '1080p'
         ? '1080p'
         : '720p';
-    cameraFps = prefs.getInt(_cameraFpsKey) == 15 ? 15 : 30;
-    mirrorPreview = prefs.getBool(_mirrorKey) ?? true;
+    cameraFps = prefs.getInt(_key(_cameraFpsKey)) == 15 ? 15 : 30;
+    mirrorPreview = prefs.getBool(_key(_mirrorKey)) ?? true;
   }
 
   Future<void> save() async {
     final prefs = await SharedPreferences.getInstance();
-    await _writeString(prefs, _micKey, micDeviceId);
-    await _writeString(prefs, _outputKey, outputDeviceId);
-    await prefs.setBool(_noiseKey, noiseSuppression);
-    await prefs.setBool(_agcKey, autoGainControl);
-    await prefs.setBool(_echoKey, echoCancellation);
-    await prefs.setDouble(_volumeKey, outputVolume.clamp(0.0, 1.0).toDouble());
-    await _writeString(prefs, _cameraKey, cameraDeviceId);
+    await _writeString(prefs, _key(_micKey), micDeviceId);
+    await _writeString(prefs, _key(_outputKey), outputDeviceId);
+    await prefs.setBool(_key(_noiseKey), noiseSuppression);
+    await prefs.setBool(_key(_agcKey), autoGainControl);
+    await prefs.setBool(_key(_echoKey), echoCancellation);
+    await prefs.setDouble(
+      _key(_volumeKey),
+      outputVolume.clamp(0.0, 1.0).toDouble(),
+    );
+    await _writeString(prefs, _key(_cameraKey), cameraDeviceId);
     await prefs.setString(
-      _cameraResolutionKey,
+      _key(_cameraResolutionKey),
       cameraResolution == '1080p' ? '1080p' : '720p',
     );
-    await prefs.setInt(_cameraFpsKey, cameraFps == 15 ? 15 : 30);
-    await prefs.setBool(_mirrorKey, mirrorPreview);
+    await prefs.setInt(_key(_cameraFpsKey), cameraFps == 15 ? 15 : 30);
+    await prefs.setBool(_key(_mirrorKey), mirrorPreview);
   }
 
   Future<void> _writeString(

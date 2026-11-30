@@ -7,6 +7,10 @@
   #define AppVersion "0.0.0"
 #endif
 
+#ifndef AppOutputSuffix
+  #define AppOutputSuffix ""
+#endif
+
 #ifndef ReleaseDir
   #define ReleaseDir "..\..\app\build\windows\x64\runner\Release"
 #endif
@@ -29,7 +33,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\dist
-OutputBaseFilename=VoxnicaStageSetup-{#AppVersion}
+OutputBaseFilename=VoxnicaStageSetup-{#AppVersion}{#AppOutputSuffix}
 SetupIconFile=..\..\app\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2/max

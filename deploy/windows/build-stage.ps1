@@ -36,13 +36,13 @@ $distDir = Join-Path $root 'dist'
 
 . (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
 
-function Get-AppVersion {
+function Get-AppFullVersion {
     param([string]$Path)
 
     $line = Select-String -Path $Path -Pattern '^version:\s*(\S+)' | Select-Object -First 1
     if (-not $line) { throw "в $Path нет строки version:" }
 
-    return $line.Matches[0].Groups[1].Value.Split('+')[0]
+    return $line.Matches[0].Groups[1].Value
 }
 
 function Find-Iscc {
@@ -68,8 +68,10 @@ function Find-Iscc {
     throw 'ISCC.exe не найден. Установите Inno Setup 6: winget install -e --id JRSoftware.InnoSetup'
 }
 
-$version = Get-AppVersion -Path $pubspec
-Write-Host "Voxnica Stage $version"
+$fullVersion = Get-AppFullVersion -Path $pubspec
+$version = $fullVersion.Split('+')[0]
+$buildSuffix = if ($fullVersion.Contains('+')) { '+' + $fullVersion.Split('+')[1] } else { '' }
+Write-Host "Voxnica Stage $fullVersion"
 
 if (-not $SkipBuild) {
     Write-Host "сборка Flutter stage, API_URL=$ApiUrl, APP_ENV=stage"
@@ -136,10 +138,12 @@ $iscc = Find-Iscc -Explicit $IsccPath
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 Write-Host "Inno Setup: $iscc"
-& $iscc "/DAppVersion=$version" $issFile
+$isccArgs = @("/DAppVersion=$version")
+if ($buildSuffix) { $isccArgs += "/DAppOutputSuffix=$buildSuffix" }
+& $iscc @isccArgs $issFile
 if ($LASTEXITCODE -ne 0) { throw "ISCC завершился с кодом $LASTEXITCODE" }
 
-$setup = Join-Path $distDir "VoxnicaStageSetup-$version.exe"
+$setup = Join-Path $distDir "VoxnicaStageSetup-$version$buildSuffix.exe"
 if (-not (Test-Path $setup)) { throw "установщик не появился: $setup" }
 
 $sizeMb = [math]::Round((Get-Item $setup).Length / 1MB, 1)

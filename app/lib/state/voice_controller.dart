@@ -7,6 +7,7 @@ import 'package:livekit_client/livekit_client.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../core/app_log.dart';
 import 'app_settings.dart';
 
 /// Состояние голосового подключения.
@@ -242,6 +243,7 @@ class VoiceController extends ChangeNotifier {
   Future<void> join(String channelId) async {
     await leave();
 
+    AppLog.info('voice join channel=$channelId');
     _channelId = channelId;
     _connecting = true;
     _error = null;
@@ -262,6 +264,7 @@ class VoiceController extends ChangeNotifier {
       );
       await room.connect(info.url, info.token);
 
+      AppLog.info('voice joined channel=$channelId');
       _room = room;
       _canVideo = info.canVideo;
       _canScreenShare = info.canScreenShare;
@@ -282,6 +285,7 @@ class VoiceController extends ChangeNotifier {
           notifyListeners();
         })
         ..on<TrackSubscribedEvent>((event) async {
+          AppLog.info('track subscribed kind=${event.track.kind}');
           // Пока звук выключен, новые треки тоже не должны играть.
           if (event.track is RemoteAudioTrack) {
             if (_deafened) {
@@ -292,10 +296,19 @@ class VoiceController extends ChangeNotifier {
           }
           notifyListeners();
         })
-        ..on<TrackUnsubscribedEvent>((_) => notifyListeners())
+        ..on<TrackUnsubscribedEvent>((_) {
+          AppLog.info('track unsubscribed');
+          notifyListeners();
+        })
         // Выключение чужой камеры/экрана — это mute, а не unsubscribe.
-        ..on<TrackMutedEvent>((_) => notifyListeners())
-        ..on<TrackUnmutedEvent>((_) => notifyListeners());
+        ..on<TrackMutedEvent>((_) {
+          AppLog.info('track muted');
+          notifyListeners();
+        })
+        ..on<TrackUnmutedEvent>((_) {
+          AppLog.info('track unmuted');
+          notifyListeners();
+        });
 
       if (info.canSpeak) {
         await room.localParticipant?.setMicrophoneEnabled(
@@ -308,7 +321,8 @@ class VoiceController extends ChangeNotifier {
 
       await _applyOutputVolume();
       await refreshParticipants();
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'voice join channel=$channelId');
       _error = 'Не удалось подключиться: $e';
       await _listener?.dispose();
       _listener = null;
@@ -463,6 +477,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> selectCamera(MediaDevice device) async {
+    AppLog.info('camera select label=${device.label}');
     _selectedCameraId = device.deviceId;
     settings.cameraDeviceId = device.deviceId;
     await settings.save();
@@ -509,6 +524,7 @@ class VoiceController extends ChangeNotifier {
     final room = _room;
     if (room == null || !_cameraEnabled) return;
 
+    AppLog.info('camera restart requested');
     try {
       await room.localParticipant?.setCameraEnabled(false);
       await room.localParticipant?.setCameraEnabled(
@@ -516,7 +532,9 @@ class VoiceController extends ChangeNotifier {
         cameraCaptureOptions: cameraOptions,
       );
       _error = null;
-    } catch (e) {
+      AppLog.info('camera restart ok');
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'camera restart');
       _cameraEnabled = false;
       _error = 'Не удалось применить настройки камеры: $e';
     }
@@ -588,6 +606,7 @@ class VoiceController extends ChangeNotifier {
     if (room == null || !_canVideo) return;
 
     final next = !_cameraEnabled;
+    AppLog.info('camera toggle requested next=$next');
     try {
       await room.localParticipant?.setCameraEnabled(
         next,
@@ -595,7 +614,9 @@ class VoiceController extends ChangeNotifier {
       );
       _cameraEnabled = next;
       _error = null;
-    } catch (e) {
+      AppLog.info('camera toggle ok enabled=$_cameraEnabled');
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'camera toggle next=$next');
       _error = 'Камера недоступна: $e';
     }
     notifyListeners();
@@ -695,6 +716,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> leave() async {
+    AppLog.info('voice leave');
     final room = _room;
     _room = null;
     _listener?.dispose();

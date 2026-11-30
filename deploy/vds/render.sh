@@ -15,13 +15,39 @@ set -a
 . ./.env
 set +a
 
-# Новые stage-ключи обязательны: без них envsubst оставит пустые
-# credentials в статическом stage identity.
-for key in STAGE_STORAGE_ACCESS_KEY STAGE_STORAGE_SECRET_KEY; do
-    if [[ -z "${!key:-}" ]]; then
-        echo "нет $key в .env — добавьте stage S3 ключи" >&2
+# Все значения, которые попадают в конфиги, обязательны: пустой
+# STAGE_API_DOMAIN даёт "server_name ;" и роняет nginx, а заглушки
+# вроде change-me попадают в credentials.
+require_value() {
+    local key=$1
+    local value=${!key:-}
+
+    if [[ -z "$value" ]]; then
+        echo "нет $key в .env" >&2
         exit 1
     fi
+    if [[ "$value" == change-me* || "$value" == "<"* ]]; then
+        echo "$key выглядит как заглушка; задайте реальное значение" >&2
+        exit 1
+    fi
+    case "$key" in
+        API_DOMAIN|RTC_DOMAIN|S3_DOMAIN|STAGE_API_DOMAIN|STAGE_RTC_DOMAIN)
+            if [[ "$value" == *example.com* ]]; then
+                echo "$key выглядит как заглушка (example.com); задайте реальный домен" >&2
+                exit 1
+            fi
+            ;;
+    esac
+}
+
+for key in \
+    API_DOMAIN RTC_DOMAIN S3_DOMAIN CERT_NAME \
+    STAGE_API_DOMAIN STAGE_RTC_DOMAIN \
+    LIVEKIT_API_KEY LIVEKIT_API_SECRET \
+    STORAGE_ACCESS_KEY STORAGE_SECRET_KEY \
+    STAGE_STORAGE_ACCESS_KEY STAGE_STORAGE_SECRET_KEY \
+    POSTGRES_PASSWORD JWT_SECRET; do
+    require_value "$key"
 done
 
 mkdir -p runtime

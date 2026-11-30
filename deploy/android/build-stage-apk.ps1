@@ -27,6 +27,15 @@ foreach ($path in @($gradle, $manifest, $pubspec)) {
     if (-not (Test-Path $path)) { throw "нет $path" }
 }
 
+. (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
+
+# Если предыдущая stage-сборка была убита, файлы остались пропатченными.
+# Не собираем поверх: сначала восстановить исходники.
+Assert-FileContains $gradle 'applicationId = "com.voxnica.app"' `
+    'build.gradle.kts уже пропатчен (осталась stage-сборка). Выполните: git checkout -- app/android/app/build.gradle.kts'
+Assert-FileContains $manifest 'android:label="Voxnica"' `
+    'AndroidManifest.xml уже пропатчен (осталась stage-сборка). Выполните: git checkout -- app/android/app/src/main/AndroidManifest.xml'
+
 $versionLine = Get-Content -Encoding UTF8 $pubspec |
     Where-Object { $_ -match '^version:\s*' } |
     Select-Object -First 1
@@ -98,6 +107,7 @@ finally {
 
 $apk = Join-Path $appDir 'build\app\outputs\flutter-apk\app-release.apk'
 if (-not (Test-Path $apk)) { throw "нет $apk" }
+Assert-ApkPackage $apk 'com.voxnica.app.stage'
 
 $outDir = Split-Path -Parent $Output
 if ($outDir) { New-Item -ItemType Directory -Force -Path $outDir | Out-Null }

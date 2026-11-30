@@ -39,6 +39,15 @@ $pubspec = Join-Path $appDir 'pubspec.yaml'
 $releaseDir = Join-Path $appDir 'build\windows\x64\runner\Release'
 $issFile = Join-Path $PSScriptRoot 'voxnica.iss'
 $distDir = Join-Path $root 'dist'
+$runnerRc = Join-Path $appDir 'windows\runner\Runner.rc'
+
+. (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
+
+# Защита от незавершённой stage-сборки: она временно меняет Runner.rc.
+Assert-FileContains $runnerRc 'VALUE "ProductName", "Voxnica"' `
+    'Похоже, осталась правка stage-сборки. Выполните: git checkout -- app/windows/runner/Runner.rc'
+Assert-FileContains $runnerRc 'VALUE "FileDescription", "Voxnica"' `
+    'Похоже, осталась правка stage-сборки. Выполните: git checkout -- app/windows/runner/Runner.rc'
 
 function Get-AppVersion {
     param([string]$Path)
@@ -102,6 +111,7 @@ else {
 if (-not (Test-Path (Join-Path $releaseDir 'voxnica.exe'))) {
     throw "нет $releaseDir\voxnica.exe — сначала соберите release"
 }
+Assert-WindowsProductName (Join-Path $releaseDir 'voxnica.exe') 'Voxnica'
 
 $iscc = Find-Iscc -Explicit $IsccPath
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null

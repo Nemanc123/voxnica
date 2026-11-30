@@ -26,6 +26,10 @@ for key in STAGE_API_DOMAIN STAGE_RTC_DOMAIN STAGE_CERT_NAME LETSENCRYPT_EMAIL; 
         echo "нет $key в .env" >&2
         exit 1
     fi
+    if [[ "${!key}" == change-me* || "${!key}" == "<"* ]]; then
+        echo "$key выглядит как заглушка; задайте реальное значение" >&2
+        exit 1
+    fi
 done
 
 docker compose -f docker-compose.stage.yml --profile certbot run --rm \

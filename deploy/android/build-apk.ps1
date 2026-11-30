@@ -15,8 +15,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $appDir = Join-Path $root 'app'
 $pubspec = Join-Path $appDir 'pubspec.yaml'
+$gradle = Join-Path $appDir 'android\app\build.gradle.kts'
+$manifest = Join-Path $appDir 'android\app\src\main\AndroidManifest.xml'
+
+. (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
 
 if (-not (Test-Path $pubspec)) { throw "нет $pubspec" }
+
+# Защита от незавершённой stage-сборки: она временно меняет эти файлы.
+Assert-FileContains $gradle 'applicationId = "com.voxnica.app"' `
+    'Похоже, осталась правка stage-сборки. Выполните: git checkout -- app/android/app/build.gradle.kts'
+Assert-FileContains $manifest 'android:label="Voxnica"' `
+    'Похоже, осталась правка stage-сборки. Выполните: git checkout -- app/android/app/src/main/AndroidManifest.xml'
 
 $versionLine = Get-Content -Encoding UTF8 $pubspec |
     Where-Object { $_ -match '^version:\s*' } |
@@ -58,6 +68,7 @@ finally {
 
 $apk = Join-Path $appDir 'build\app\outputs\flutter-apk\app-release.apk'
 if (-not (Test-Path $apk)) { throw "нет $apk" }
+Assert-ApkPackage $apk 'com.voxnica.app'
 
 $outDir = Split-Path -Parent $Output
 if ($outDir) { New-Item -ItemType Directory -Force -Path $outDir | Out-Null }

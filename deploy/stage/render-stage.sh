@@ -14,6 +14,37 @@ set -a
 . ./.env
 set +a
 
+# Пустые значения и заглушки не должны попадать в конфиги: пустой
+# STAGE_CERT_NAME даёт путь /live//fullchain.pem, а <...> — битый ключ.
+require_value() {
+    local key=$1
+    local value=${!key:-}
+
+    if [[ -z "$value" ]]; then
+        echo "нет $key в .env" >&2
+        exit 1
+    fi
+    if [[ "$value" == change-me* || "$value" == "<"* ]]; then
+        echo "$key выглядит как заглушка; задайте реальное значение" >&2
+        exit 1
+    fi
+    case "$key" in
+        STAGE_API_DOMAIN|STAGE_RTC_DOMAIN)
+            if [[ "$value" == *example.com* ]]; then
+                echo "$key выглядит как заглушка (example.com); задайте реальный домен" >&2
+                exit 1
+            fi
+            ;;
+    esac
+}
+
+for key in \
+    STAGE_API_DOMAIN STAGE_RTC_DOMAIN STAGE_CERT_NAME \
+    LIVEKIT_API_KEY LIVEKIT_API_SECRET \
+    POSTGRES_PASSWORD JWT_SECRET; do
+    require_value "$key"
+done
+
 mkdir -p runtime
 envsubst '${LIVEKIT_API_KEY} ${LIVEKIT_API_SECRET} ${STAGE_RTC_DOMAIN}' \
     < livekit-stage.yaml.template > runtime/livekit-stage.yaml

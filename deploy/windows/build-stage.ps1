@@ -34,6 +34,8 @@ $releaseDir = Join-Path $appDir 'build\windows\x64\runner\Release'
 $issFile = Join-Path $PSScriptRoot 'voxnica-stage.iss'
 $distDir = Join-Path $root 'dist'
 
+. (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
+
 function Get-AppVersion {
     param([string]$Path)
 
@@ -77,6 +79,8 @@ if (-not $SkipBuild) {
     # %APPDATA%\Voxnica\Voxnica и могли затирать настройки друг друга.
     $runnerRc = Join-Path $appDir 'windows\runner\Runner.rc'
     if (-not (Test-Path $runnerRc)) { throw "нет $runnerRc" }
+    Assert-FileContains $runnerRc 'VALUE "ProductName", "Voxnica"' `
+        'Runner.rc уже пропатчен (осталась stage-сборка). Выполните: git checkout -- app/windows/runner/Runner.rc'
     $originalRunner = [IO.File]::ReadAllText($runnerRc)
     $patchedRunner = $originalRunner.Replace(
         'VALUE "ProductName", "Voxnica"',
@@ -122,9 +126,11 @@ else {
     }
 }
 
-if (-not (Test-Path (Join-Path $releaseDir 'voxnica.exe'))) {
-    throw "нет $releaseDir\voxnica.exe — сначала соберите release/stage"
+$releaseExe = Join-Path $releaseDir 'voxnica.exe'
+if (-not (Test-Path $releaseExe)) {
+    throw "нет $releaseExe — сначала соберите release/stage"
 }
+Assert-WindowsProductName $releaseExe 'Voxnica Stage'
 
 $iscc = Find-Iscc -Explicit $IsccPath
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null

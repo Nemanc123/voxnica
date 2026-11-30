@@ -1,5 +1,11 @@
 name: voxnica-stage
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   stage_postgres:
     image: postgres@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
@@ -17,6 +23,7 @@ services:
       retries: 10
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
   stage_redis:
@@ -27,6 +34,7 @@ services:
       - stage_redisdata:/data
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
   stage_api:
@@ -56,6 +64,7 @@ services:
         condition: service_started
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
   stage_livekit:
@@ -72,6 +81,7 @@ services:
       - stage_api
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
   stage_turn:
@@ -86,6 +96,7 @@ services:
       - stage_livekit
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
   # Одноразовый certbot для stage. Не стартует вместе с контуром:
@@ -98,6 +109,7 @@ services:
     volumes:
       - stage_certs:/etc/letsencrypt
       - voxnica_vds_certbot-www:/var/www/certbot
+    logging: *default-logging
     networks:
       - stage_internal
 
@@ -115,6 +127,7 @@ services:
       - stage_livekit
     networks:
       - stage_internal
+    logging: *default-logging
     restart: unless-stopped
 
 networks:

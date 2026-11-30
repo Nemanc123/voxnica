@@ -20,9 +20,14 @@ fi
 
 # init-db — только для пустой stage-базы. Повторный запуск на рабочей
 # базе упадёт на CREATE TABLE; лучше остановиться сразу и понятно.
-if docker exec -i dc_stage_postgres \
+if ! initialized=$(docker exec -i dc_stage_postgres \
     psql -tAc "SELECT to_regclass('public.users') IS NOT NULL" \
-        -U "$POSTGRES_USER" -d "$POSTGRES_DB" | grep -q t; then
+        -U "$POSTGRES_USER" -d "$POSTGRES_DB"); then
+    echo "не удалось подключиться к dc_stage_postgres — проверьте, что контейнер запущен" >&2
+    exit 1
+fi
+
+if [[ "$initialized" == "t" ]]; then
     echo "stage DB already initialized; init-db is only for a fresh database" >&2
     exit 1
 fi

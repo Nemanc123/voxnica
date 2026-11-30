@@ -14,33 +14,45 @@ import android.util.Log
 /**
  * Держит приложение в foreground, пока идёт захват экрана.
  *
- * Android 14+ разрешает MediaProjection только сервису с типом
- * mediaProjection. Без него getMediaProjection() бросает SecurityException
- * и система убивает процесс.
+ * Важно: foreground с типом mediaProjection поднимается только после того,
+ * как пользователь выдал разрешение MediaProjection. На Android 14+
+ * startForeground() до разрешения бросает SecurityException и роняет
+ * сервис/процесс. Поэтому сервис стартует заранее как обычный, а
+ * [promote] вызывается из MainActivity.onActivityResult.
  */
 class ScreenShareService : Service() {
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return try {
-            val notification = buildNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            START_NOT_STICKY
-        } catch (t: Throwable) {
-            // Не роняем процесс: Dart получит ошибку из setScreenShareEnabled
-            // и покажет её в интерфейсе.
-            Log.e("Voxnica", "screen share foreground failed", t)
-            stopSelf()
-            START_NOT_STICKY
+        // Намеренно не вызываем startForeground(): разрешения ещё нет.
+        return START_NOT_STICKY
+    }
+
+    private fun promoteToForeground(): Boolean = try {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
         }
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "screen share foreground failed", t)
+        false
     }
 
     private fun buildNotification(): Notification {
@@ -73,16 +85,24 @@ class ScreenShareService : Service() {
     }
 
     companion object {
+        private const val TAG = "Voxnica"
         private const val CHANNEL_ID = "screen_share"
         private const val NOTIFICATION_ID = 4211
 
+        private var instance: ScreenShareService? = null
+
         fun start(context: Context) {
-            val intent = Intent(context, ScreenShareService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            // Обычный startService: foreground поднимем после разрешения.
+            context.startService(Intent(context, ScreenShareService::class.java))
+        }
+
+        fun promote(context: Context): Boolean {
+            val service = instance
+            if (service == null) {
+                Log.e(TAG, "screen share service is not running")
+                return false
             }
+            return service.promoteToForeground()
         }
 
         fun stop(context: Context) {

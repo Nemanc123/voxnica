@@ -1,6 +1,7 @@
 package com.voxnica.app
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +32,19 @@ class MainActivity : FlutterActivity() {
             }
             previous?.uncaughtException(thread, throwable)
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (resultCode == RESULT_OK &&
+            data?.hasExtra("android.media.projection.extra.EXTRA_MEDIA_PROJECTION") == true
+        ) {
+            // Сначала поднимаем FGS с типом mediaProjection, затем отдаём
+            // результат плагину: он вызовет getMediaProjection(), которому
+            // нужен уже работающий foreground service.
+            val promoted = ScreenShareService.promote(this)
+            Log.i(TAG, "screen share foreground promoted=$promoted")
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

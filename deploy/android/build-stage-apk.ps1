@@ -30,12 +30,27 @@ foreach ($path in @($gradle, $manifest, $pubspec)) {
 $versionLine = Get-Content -Encoding UTF8 $pubspec |
     Where-Object { $_ -match '^version:\s*' } |
     Select-Object -First 1
-$match = [regex]::Match($versionLine, '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)')
+$match = [regex]::Match(
+    $versionLine,
+    '^version:\s*([0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9]+)?)'
+)
 if (-not $match.Success) { throw "не удалось прочитать версию из $pubspec" }
-$version = $match.Groups[1].Value
+$fullVersion = $match.Groups[1].Value
+$version = $fullVersion.Split('+')[0]
 
 if (-not $Output) {
-    $Output = Join-Path $root "dist\VoxnicaStage-$version.apk"
+    $Output = Join-Path $root "dist\VoxnicaStage-$fullVersion.apk"
+}
+
+function Move-OldArtifact([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $archiveDir = Join-Path $root 'dist\archive'
+    New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
+    $base = [IO.Path]::GetFileNameWithoutExtension($Path)
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $dest = Join-Path $archiveDir "$base-$stamp.apk"
+    Move-Item -LiteralPath $Path -Destination $dest
+    Write-Host "старый APK перемещён: $dest"
 }
 
 $gradleBytes = [IO.File]::ReadAllBytes($gradle)
@@ -59,7 +74,7 @@ if ($patchedManifest -eq $manifestText) {
     throw 'не удалось заменить android:label в AndroidManifest.xml'
 }
 
-Write-Host "Voxnica Stage APK $version, API_URL=$ApiUrl"
+Write-Host "Voxnica Stage APK $fullVersion, API_URL=$ApiUrl"
 
 try {
     [IO.File]::WriteAllText($gradle, $patchedGradle, [Text.UTF8Encoding]::new($false))
@@ -86,6 +101,7 @@ if (-not (Test-Path $apk)) { throw "нет $apk" }
 
 $outDir = Split-Path -Parent $Output
 if ($outDir) { New-Item -ItemType Directory -Force -Path $outDir | Out-Null }
+Move-OldArtifact $Output
 Copy-Item $apk $Output -Force
 $size = (Get-Item $Output).Length
 Write-Host "готово: $Output ($([math]::Round($size / 1MB)) МБ)"

@@ -10,15 +10,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import java.io.File
 
 /**
  * Держит приложение в foreground, пока идёт захват экрана.
  *
- * Важно: foreground с типом mediaProjection поднимается только после того,
- * как пользователь выдал разрешение MediaProjection. На Android 14+
- * startForeground() до разрешения бросает SecurityException и роняет
- * сервис/процесс. Поэтому сервис стартует заранее как обычный, а
- * [promote] вызывается из MainActivity.onActivityResult.
+ * Android 14+ не разрешает startForeground с типом mediaProjection до
+ * выдачи разрешения. Поэтому сервис сразу становится foreground с типом
+ * dataSync (короткая фаза разрешения), а после grant переключается на
+ * mediaProjection через [promote] из MainActivity.onActivityResult.
  */
 class ScreenShareService : Service() {
     override fun onCreate() {
@@ -34,8 +34,25 @@ class ScreenShareService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Намеренно не вызываем startForeground(): разрешения ещё нет.
-        return START_NOT_STICKY
+        return try {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            appendLog("screen share service dataSync foreground")
+            START_NOT_STICKY
+        } catch (t: Throwable) {
+            Log.e(TAG, "screen share dataSync foreground failed", t)
+            appendLog("screen share dataSync failed: ${t.message}")
+            stopSelf()
+            START_NOT_STICKY
+        }
     }
 
     private fun promoteToForeground(): Boolean = try {
@@ -49,10 +66,24 @@ class ScreenShareService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        appendLog("screen share mediaProjection foreground ok")
         true
     } catch (t: Throwable) {
-        Log.e(TAG, "screen share foreground failed", t)
+        Log.e(TAG, "screen share mediaProjection foreground failed", t)
+        appendLog("screen share mediaProjection failed: ${t.message}")
         false
+    }
+
+    private fun appendLog(message: String) {
+        try {
+            val dir = getExternalFilesDir("logs") ?: return
+            dir.mkdirs()
+            File(dir, "voxnica.log").appendText(
+                "${java.util.Date()} [INFO] $message\n"
+            )
+        } catch (_: Throwable) {
+            // Лог не должен мешать работе.
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -92,8 +123,12 @@ class ScreenShareService : Service() {
         private var instance: ScreenShareService? = null
 
         fun start(context: Context) {
-            // Обычный startService: foreground поднимем после разрешения.
-            context.startService(Intent(context, ScreenShareService::class.java))
+            val intent = Intent(context, ScreenShareService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
 
         fun promote(context: Context): Boolean {

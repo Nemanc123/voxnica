@@ -35,16 +35,31 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (resultCode == RESULT_OK &&
+        val hasExtra =
             data?.hasExtra("android.media.projection.extra.EXTRA_MEDIA_PROJECTION") == true
-        ) {
+        appendLog(
+            "screen share result code=$resultCode request=$requestCode extra=$hasExtra"
+        )
+        if (resultCode == RESULT_OK && data != null && (requestCode == 1 || hasExtra)) {
             // Сначала поднимаем FGS с типом mediaProjection, затем отдаём
             // результат плагину: он вызовет getMediaProjection(), которому
             // нужен уже работающий foreground service.
             val promoted = ScreenShareService.promote(this)
-            Log.i(TAG, "screen share foreground promoted=$promoted")
+            appendLog("screen share promoted=$promoted")
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun appendLog(message: String) {
+        try {
+            val dir = getExternalFilesDir("logs") ?: return
+            dir.mkdirs()
+            File(dir, "voxnica.log").appendText(
+                "${java.util.Date()} [INFO] $message\n"
+            )
+        } catch (_: Throwable) {
+            // Лог не должен мешать работе.
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

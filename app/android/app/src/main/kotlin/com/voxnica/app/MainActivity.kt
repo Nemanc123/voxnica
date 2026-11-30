@@ -1,6 +1,10 @@
 package com.voxnica.app
 
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -38,19 +42,71 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "start" -> {
-                        ScreenShareService.start(this)
-                        result.success(null)
+                        try {
+                            ScreenShareService.start(this)
+                            result.success(null)
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "screen share start failed", t)
+                            result.error("screen_share", t.message, null)
+                        }
                     }
                     "stop" -> {
-                        ScreenShareService.stop(this)
-                        result.success(null)
+                        try {
+                            ScreenShareService.stop(this)
+                            result.success(null)
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "screen share stop failed", t)
+                            result.error("screen_share", t.message, null)
+                        }
                     }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // Android-звонок идёт через STREAM_VOICE_CALL, а не STREAM_MUSIC.
+        // Отдаём оба стрима и ringer mode, чтобы Dart мог заглушить
+        // удалённый звук при системном mute.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "state" -> result.success(audioState())
                     else -> result.notImplemented()
                 }
             }
     }
 
+    private fun audioState(): Map<String, Any> {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val voiceVolume = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+        val musicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val voiceMax = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+        val musicMax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+
+        val voiceMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.isStreamMute(AudioManager.STREAM_VOICE_CALL)
+        } else {
+            voiceVolume == 0
+        }
+        val musicMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.isStreamMute(AudioManager.STREAM_MUSIC)
+        } else {
+            musicVolume == 0
+        }
+
+        return mapOf(
+            "voiceVolume" to voiceVolume,
+            "voiceMax" to voiceMax,
+            "voiceMuted" to voiceMuted,
+            "musicVolume" to musicVolume,
+            "musicMax" to musicMax,
+            "musicMuted" to musicMuted,
+            "ringer" to am.ringerMode,
+        )
+    }
+
     companion object {
+        private const val TAG = "Voxnica"
         private const val SCREEN_SHARE_CHANNEL = "voxnica/screen_share"
+        private const val AUDIO_CHANNEL = "voxnica/audio"
     }
 }

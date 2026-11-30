@@ -25,4 +25,27 @@ void main() {
       isFalse,
     );
   });
+
+  test('Android mute: silent, voice/music 0 и stream mute', () {
+    bool muted({
+      int ringer = 2,
+      int voiceVolume = 5,
+      bool voiceMuted = false,
+      int musicVolume = 5,
+      bool musicMuted = false,
+    }) => VoiceController.shouldMuteAndroidAudio(
+      ringer: ringer,
+      voiceVolume: voiceVolume,
+      voiceMuted: voiceMuted,
+      musicVolume: musicVolume,
+      musicMuted: musicMuted,
+    );
+
+    expect(muted(), isFalse);
+    expect(muted(ringer: 0), isTrue);
+    expect(muted(voiceVolume: 0), isTrue);
+    expect(muted(voiceMuted: true), isTrue);
+    expect(muted(musicVolume: 0), isTrue);
+    expect(muted(musicMuted: true), isTrue);
+  });
 }

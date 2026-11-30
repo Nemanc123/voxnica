@@ -1263,7 +1263,7 @@ class _AboutSettings extends StatelessWidget {
               ),
               OutlinedButton.icon(
                 onPressed: () async {
-                  final log = AppLog.readTail();
+                  final log = AppLog.readCombined();
                   if (log == null || log.trim().isEmpty) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Лог пока пуст')),

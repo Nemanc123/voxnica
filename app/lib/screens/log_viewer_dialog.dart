@@ -28,7 +28,7 @@ class _LogViewerDialogState extends State<LogViewerDialog> {
   }
 
   void _refresh() {
-    setState(() => _log = AppLog.readTail());
+    setState(() => _log = AppLog.readCombined());
   }
 
   Future<void> _copy() async {

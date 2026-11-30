@@ -38,6 +38,7 @@ class VoiceController extends ChangeNotifier {
   static const MethodChannel _screenShareChannel = MethodChannel(
     'voxnica/screen_share',
   );
+  static const MethodChannel _audioChannel = MethodChannel('voxnica/audio');
 
   final ApiClient api;
   final AppSettings settings;
@@ -297,11 +298,10 @@ class VoiceController extends ChangeNotifier {
           AppLog.info('track subscribed kind=${event.track.kind}');
           // Пока звук выключен, новые треки тоже не должны играть.
           if (event.track is RemoteAudioTrack) {
-            if (_deafened || _systemMuted) {
-              await event.track.stop();
-            } else {
-              await _applyTrackVolume(event.track as RemoteAudioTrack);
-            }
+            await _setTrackVolume(
+              event.track as RemoteAudioTrack,
+              _deafened || _systemMuted ? 0 : settings.outputVolume,
+            );
           }
           notifyListeners();
         })
@@ -310,12 +310,18 @@ class VoiceController extends ChangeNotifier {
           notifyListeners();
         })
         // Выключение чужой камеры/экрана — это mute, а не unsubscribe.
-        ..on<TrackMutedEvent>((_) {
-          AppLog.info('track muted');
+        ..on<TrackMutedEvent>((event) {
+          AppLog.info(
+            'track muted kind=${event.publication.kind} '
+            'local=${event.participant is LocalParticipant}',
+          );
           notifyListeners();
         })
-        ..on<TrackUnmutedEvent>((_) {
-          AppLog.info('track unmuted');
+        ..on<TrackUnmutedEvent>((event) {
+          AppLog.info(
+            'track unmuted kind=${event.publication.kind} '
+            'local=${event.participant is LocalParticipant}',
+          );
           notifyListeners();
         });
 
@@ -572,22 +578,12 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> _applyOutputVolume() async {
-    final room = _room;
-    if (room == null) return;
-
-    for (final participant in room.remoteParticipants.values) {
-      for (final publication in participant.audioTrackPublications) {
-        final track = publication.track;
-        if (track is RemoteAudioTrack) {
-          await _applyTrackVolume(track);
-        }
-      }
-    }
+    await _setRemoteAudioEnabled(!_deafened && !_systemMuted);
   }
 
-  Future<void> _applyTrackVolume(RemoteAudioTrack track) async {
+  Future<void> _setTrackVolume(RemoteAudioTrack track, double volume) async {
     try {
-      await Helper.setVolume(settings.outputVolume, track.mediaStreamTrack);
+      await Helper.setVolume(volume, track.mediaStreamTrack);
     } catch (_) {
       // Громкость — не критично для соединения.
     }
@@ -598,16 +594,24 @@ class VoiceController extends ChangeNotifier {
     if (room == null) return;
 
     final next = !_micEnabled;
-    await room.localParticipant?.setMicrophoneEnabled(
-      next,
-      audioCaptureOptions: _captureOptions,
-    );
-    _micEnabled = next;
+    AppLog.info('mic toggle requested next=$next');
+    try {
+      await room.localParticipant?.setMicrophoneEnabled(
+        next,
+        audioCaptureOptions: _captureOptions,
+      );
+      _micEnabled = next;
+      _error = null;
+      AppLog.info('mic toggle ok enabled=$_micEnabled');
 
-    // Включение микрофона автоматически снимает глушение.
-    if (next && _deafened) {
-      _deafened = false;
-      await _applyRemoteAudioState();
+      // Включение микрофона автоматически снимает глушение.
+      if (next && _deafened) {
+        _deafened = false;
+        await _applyRemoteAudioState();
+      }
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'mic toggle next=$next');
+      _error = 'Микрофон недоступен: $e';
     }
 
     await _pushState();
@@ -654,13 +658,15 @@ class VoiceController extends ChangeNotifier {
       return;
     }
 
-    // Сервис поднимаем до запроса разрешения: Android 14+ проверяет его
-    // в момент getMediaProjection().
-    if (android && next) {
-      await _screenShareChannel.invokeMethod<void>('start');
-    }
+    AppLog.info('screen share requested next=$next android=$android');
 
     try {
+      // Сервис поднимаем до запроса разрешения: Android 14+ проверяет его
+      // в момент getMediaProjection().
+      if (android && next) {
+        await _screenShareChannel.invokeMethod<void>('start');
+      }
+
       final options = sourceId == null || sourceId.isEmpty
           ? null
           : ScreenShareCaptureOptions(sourceId: sourceId, maxFrameRate: 15);
@@ -670,12 +676,18 @@ class VoiceController extends ChangeNotifier {
       );
       _screenSharing = next;
       _error = null;
-    } catch (e) {
+      AppLog.info('screen share ok enabled=$_screenSharing');
+    } catch (e, st) {
       _screenSharing = false;
       _error = 'Демонстрация экрана недоступна: $e';
+      AppLog.error(e, st, context: 'screen share next=$next');
     } finally {
       if (android && !_screenSharing) {
-        await _screenShareChannel.invokeMethod<void>('stop');
+        try {
+          await _screenShareChannel.invokeMethod<void>('stop');
+        } catch (_) {
+          // Остановка сервиса не должна ронять звонок.
+        }
       }
     }
     notifyListeners();
@@ -686,15 +698,22 @@ class VoiceController extends ChangeNotifier {
     if (room == null) return;
 
     final next = !_deafened;
+    AppLog.info('deafen toggle requested next=$next');
     _deafened = next;
 
     if (next && _micEnabled) {
-      await room.localParticipant?.setMicrophoneEnabled(false);
-      _micEnabled = false;
+      try {
+        await room.localParticipant?.setMicrophoneEnabled(false);
+        _micEnabled = false;
+      } catch (e, st) {
+        AppLog.error(e, st, context: 'deafen mic off');
+        _error = 'Микрофон недоступен: $e';
+      }
     }
 
     await _applyRemoteAudioState();
     await _pushState();
+    AppLog.info('deafen toggle ok enabled=$_deafened');
     notifyListeners();
   }
 
@@ -708,8 +727,31 @@ class VoiceController extends ChangeNotifier {
     required double volume,
   }) => muted || volume <= 0.001;
 
+  /// Android: системный mute может быть в беззвучном режиме, на нулевой
+  /// громкости звонка или медиа. WebRTC играет через STREAM_VOICE_CALL,
+  /// поэтому одного music-стрима недостаточно.
+  static bool shouldMuteAndroidAudio({
+    required int ringer,
+    required int voiceVolume,
+    required bool voiceMuted,
+    required int musicVolume,
+    required bool musicMuted,
+  }) {
+    const ringerSilent = 0; // AudioManager.RINGER_MODE_SILENT
+    return ringer == ringerSilent ||
+        voiceMuted ||
+        voiceVolume == 0 ||
+        musicMuted ||
+        musicVolume == 0;
+  }
+
   void _startSystemAudioMonitor() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    if (kIsWeb) return;
+    final platform = defaultTargetPlatform;
+    if (platform != TargetPlatform.windows &&
+        platform != TargetPlatform.android) {
+      return;
+    }
     _systemAudioTimer?.cancel();
     final generation = ++_systemAudioGeneration;
     unawaited(_checkSystemAudio(generation));
@@ -719,14 +761,32 @@ class VoiceController extends ChangeNotifier {
     );
   }
 
+  Future<bool?> _readSystemAudioMuted() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final state = await _audioChannel.invokeMapMethod<String, dynamic>(
+        'state',
+      );
+      if (state == null) return null;
+      return shouldMuteAndroidAudio(
+        ringer: (state['ringer'] as num?)?.toInt() ?? 2,
+        voiceVolume: (state['voiceVolume'] as num?)?.toInt() ?? 1,
+        voiceMuted: state['voiceMuted'] as bool? ?? false,
+        musicVolume: (state['musicVolume'] as num?)?.toInt() ?? 1,
+        musicMuted: state['musicMuted'] as bool? ?? false,
+      );
+    }
+    final muted = await VolumeController.instance.isMuted();
+    final volume = await VolumeController.instance.getVolume();
+    return shouldMuteSystemAudio(muted: muted, volume: volume);
+  }
+
   Future<void> _checkSystemAudio(int generation) async {
     if (_checkingSystemAudio || _room == null) return;
     _checkingSystemAudio = true;
     try {
-      final muted = await VolumeController.instance.isMuted();
-      final volume = await VolumeController.instance.getVolume();
+      final next = await _readSystemAudioMuted();
       if (generation != _systemAudioGeneration || _room == null) return;
-      final next = shouldMuteSystemAudio(muted: muted, volume: volume);
+      if (next == null) return;
       if (next != _systemMuted) {
         _systemMuted = next;
         AppLog.info('system audio muted=$next');
@@ -744,18 +804,18 @@ class VoiceController extends ChangeNotifier {
     final room = _room;
     if (room == null) return;
 
+    var count = 0;
     for (final participant in room.remoteParticipants.values) {
       for (final publication in participant.audioTrackPublications) {
         final track = publication.track;
         if (track is RemoteAudioTrack) {
-          if (enabled) {
-            await track.start();
-            await _applyTrackVolume(track);
-          } else {
-            await track.stop();
-          }
+          count++;
+          await _setTrackVolume(track, enabled ? settings.outputVolume : 0);
         }
       }
+    }
+    if (count > 0) {
+      AppLog.info('remote audio enabled=$enabled tracks=$count');
     }
   }
 

@@ -135,6 +135,37 @@ class AppLog {
     }
   }
 
+  static File? _nativeFile() {
+    final file = _file;
+    if (file == null) return null;
+    return File('${file.parent.path}${Platform.pathSeparator}native.log');
+  }
+
+  /// Нативный лог пишет `MainActivity` для Java/Kotlin-падений.
+  static String? readNativeTail({int maxChars = 30000}) {
+    final file = _nativeFile();
+    if (file == null || !file.existsSync()) return null;
+    try {
+      final text = file.readAsStringSync();
+      if (text.length <= maxChars) return text;
+      return text.substring(text.length - maxChars);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Оба лога: `voxnica.log` и `native.log` — для копирования одной кнопкой.
+  static String? readCombined({int maxChars = 30000}) {
+    final parts = <String>[];
+    final log = readTail(maxChars: maxChars);
+    if (log != null && log.trim().isNotEmpty) parts.add(log);
+    final native = readNativeTail(maxChars: maxChars);
+    if (native != null && native.trim().isNotEmpty) {
+      parts.add('--- native.log ---\n$native');
+    }
+    return parts.isEmpty ? null : parts.join('\n');
+  }
+
   static void clear() {
     final file = _file;
     if (file == null) return;
@@ -142,6 +173,8 @@ class AppLog {
       if (file.existsSync()) file.deleteSync();
       final old = File('${file.path}.1');
       if (old.existsSync()) old.deleteSync();
+      final native = _nativeFile();
+      if (native != null && native.existsSync()) native.deleteSync();
     } catch (_) {
       // Ничего не делаем: следующая запись создаст файл заново.
     }

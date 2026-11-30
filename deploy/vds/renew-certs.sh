@@ -3,7 +3,7 @@
 # Stage-сертификат живёт в отдельном томе voxnica_stage_certs и
 # продлевается своим cron: deploy/stage/renew-certs-stage.sh.
 # Добавьте в crontab на VDS (раз в сутки):
-#   15 3 * * * /opt/voxnica/deploy/vds/renew-certs.sh >> /var/log/dc-certs.log 2>&1
+#   45 3 * * * /opt/voxnica/deploy/vds/renew-certs.sh >> /var/log/voxnica-certs.log 2>&1
 set -euo pipefail
 
 cd "$(dirname "$0")"

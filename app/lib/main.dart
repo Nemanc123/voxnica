@@ -27,6 +27,9 @@ void main() {
         FlutterError.presentError(details);
       };
       PlatformDispatcher.instance.onError = (error, stack) {
+        // В production логов нет: не глотаем ошибку, а отдаём её
+        // штатному обработчику Flutter.
+        if (!AppLog.enabled) return false;
         AppLog.error(error, stack, context: 'platform');
         return true;
       };
@@ -34,7 +37,18 @@ void main() {
       runApp(const VoxnicaApp());
     },
     (error, stack) {
-      AppLog.error(error, stack, context: 'zone');
+      if (AppLog.enabled) {
+        AppLog.error(error, stack, context: 'zone');
+        return;
+      }
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'voxnica',
+          context: ErrorDescription('zone'),
+        ),
+      );
     },
   );
 }

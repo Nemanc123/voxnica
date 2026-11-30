@@ -36,8 +36,7 @@ class AppSettings {
   int cameraFps = 30;
   bool mirrorPreview = true;
 
-  String _key(String base) =>
-      namespace == 'prod' ? base : '$base.$namespace';
+  String _key(String base) => namespace == 'prod' ? base : '$base.$namespace';
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();

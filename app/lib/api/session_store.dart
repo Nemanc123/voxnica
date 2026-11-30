@@ -20,9 +20,7 @@ class SessionStore {
     : _storage = storage ?? const FlutterSecureStorage(),
       _namespace = namespace ?? kAppEnv;
 
-  SessionStore.memory()
-    : _storage = null,
-      _namespace = kAppEnv;
+  SessionStore.memory() : _storage = null, _namespace = kAppEnv;
 
   static const _baseKey = 'auth_session';
 
@@ -60,10 +58,7 @@ class SessionStore {
     final storage = _storage;
     if (storage == null) return;
 
-    await storage.write(
-      key: _key,
-      value: jsonEncode(session.toStorageJson()),
-    );
+    await storage.write(key: _key, value: jsonEncode(session.toStorageJson()));
   }
 
   Future<void> clear() async {

@@ -60,6 +60,7 @@ class VoiceController extends ChangeNotifier {
   /// останавливаем, иначе WebRTC может продолжать играть через свою сессию.
   Timer? _systemAudioTimer;
   bool _systemMuted = false;
+  int _systemAudioGeneration = 0;
   bool _checkingSystemAudio = false;
 
   /// Уровень своего микрофона 0..1 — для индикатора «вас слышно».
@@ -338,6 +339,7 @@ class VoiceController extends ChangeNotifier {
       _room = null;
       _systemAudioTimer?.cancel();
       _systemAudioTimer = null;
+      _systemAudioGeneration++;
       _systemMuted = false;
       _micEnabled = false;
       _deafened = false;
@@ -700,23 +702,31 @@ class VoiceController extends ChangeNotifier {
     return _setRemoteAudioEnabled(!_deafened && !_systemMuted);
   }
 
+  /// Решение о mute системного вывода. Public для теста.
+  static bool shouldMuteSystemAudio({
+    required bool muted,
+    required double volume,
+  }) => muted || volume <= 0.001;
+
   void _startSystemAudioMonitor() {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
     _systemAudioTimer?.cancel();
-    unawaited(_checkSystemAudio());
+    final generation = ++_systemAudioGeneration;
+    unawaited(_checkSystemAudio(generation));
     _systemAudioTimer = Timer.periodic(
       const Duration(milliseconds: 700),
-      (_) => unawaited(_checkSystemAudio()),
+      (_) => unawaited(_checkSystemAudio(generation)),
     );
   }
 
-  Future<void> _checkSystemAudio() async {
+  Future<void> _checkSystemAudio(int generation) async {
     if (_checkingSystemAudio || _room == null) return;
     _checkingSystemAudio = true;
     try {
       final muted = await VolumeController.instance.isMuted();
       final volume = await VolumeController.instance.getVolume();
-      final next = muted || volume <= 0.001;
+      if (generation != _systemAudioGeneration || _room == null) return;
+      final next = shouldMuteSystemAudio(muted: muted, volume: volume);
       if (next != _systemMuted) {
         _systemMuted = next;
         AppLog.info('system audio muted=$next');
@@ -762,6 +772,7 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> leave() async {
     AppLog.info('voice leave');
+    _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;
     _systemMuted = false;
@@ -795,6 +806,7 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;
     final room = _room;

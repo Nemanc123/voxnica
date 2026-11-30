@@ -32,10 +32,10 @@ class AppLog {
       final file = File('${dir.path}${Platform.pathSeparator}voxnica.log');
       _file = file;
       _path = file.path;
-      _rotateIfNeeded(file);
+      rotateIfNeeded(file);
       _write(
         'INFO',
-        'app start version=$kAppVersion env=$kAppEnv '
+        'app start version=$kAppVersion+$kAppBuild env=$kAppEnv '
             'platform=${Platform.operatingSystem}',
       );
     } catch (_) {
@@ -54,9 +54,10 @@ class AppLog {
     return Directory('${support.path}${Platform.pathSeparator}logs');
   }
 
-  static void _rotateIfNeeded(File file) {
+  /// Ротация при превышении лимита. Public для теста `app_log_test.dart`.
+  static void rotateIfNeeded(File file, {int maxBytes = _maxBytes}) {
     try {
-      if (!file.existsSync() || file.lengthSync() <= _maxBytes) return;
+      if (!file.existsSync() || file.lengthSync() <= maxBytes) return;
       final old = File('${file.path}.1');
       if (old.existsSync()) old.deleteSync();
       file.renameSync(old.path);
@@ -79,22 +80,38 @@ class AppLog {
     final file = _file;
     if (file == null) return;
 
-    var text = _sanitize(message);
+    var text = sanitizeForLog(message);
     if (text.length > _maxMessageChars) {
       text = text.substring(0, _maxMessageChars);
     }
     final line = '${DateTime.now().toIso8601String()} [$level] $text\n';
     try {
       file.writeAsStringSync(line, mode: FileMode.append, flush: true);
+      rotateIfNeeded(file);
     } catch (_) {
       // Диск может быть недоступен — молча пропускаем.
     }
   }
 
-  static String _sanitize(String text) {
+  /// Вырезает токены из текста. Public для теста `app_log_test.dart`.
+  static String sanitizeForLog(String text) {
     var result = text.replaceAllMapped(
       RegExp(
         r'(access_token|refresh_token|token|password|secret)=([^&\s]+)',
+        caseSensitive: false,
+      ),
+      (match) => '${match.group(1)}=<redacted>',
+    );
+    result = result.replaceAllMapped(
+      RegExp(
+        r'"(access_token|refresh_token|token|password|secret)"\s*:\s*"[^"]*"',
+        caseSensitive: false,
+      ),
+      (match) => '"${match.group(1)}":"<redacted>"',
+    );
+    result = result.replaceAllMapped(
+      RegExp(
+        r'(X-Amz-(?:Signature|Credential|Security-Token))=[^&\s]+',
         caseSensitive: false,
       ),
       (match) => '${match.group(1)}=<redacted>',
@@ -123,6 +140,8 @@ class AppLog {
     if (file == null) return;
     try {
       if (file.existsSync()) file.deleteSync();
+      final old = File('${file.path}.1');
+      if (old.existsSync()) old.deleteSync();
     } catch (_) {
       // Ничего не делаем: следующая запись создаст файл заново.
     }

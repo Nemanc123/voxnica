@@ -967,17 +967,19 @@ class ChannelPane extends StatelessWidget {
       return ListenableBuilder(
         listenable: controller.voice,
         builder: (context, _) {
+          final callChannel = controller.voice.channelId;
           final inCall =
-              controller.voice.channelId == channel.id &&
-              controller.voice.connected;
+              callChannel == channel.id && controller.voice.connected;
           if (inCall) {
             return _DmCallPane(controller: controller, channel: channel);
           }
           final callStatus = controller.voice.error ?? controller.callNotice;
+          final showStatus =
+              callChannel == channel.id &&
+              (controller.voice.connecting || callStatus != null);
           return Column(
             children: [
-              if (controller.voice.connecting || callStatus != null)
-                _DmCallStatus(controller: controller),
+              if (showStatus) _DmCallStatus(controller: controller),
               Expanded(
                 child: _TextChannel(controller: controller, channel: channel),
               ),
@@ -1851,9 +1853,15 @@ class _DmCallPaneState extends State<_DmCallPane> {
           return const SizedBox.shrink();
         }
 
-        final minHeight = 220.0.clamp(0.0, maxHeight).toDouble();
-        final maxCallHeight = (maxHeight - 180)
-            .clamp(minHeight, maxHeight)
+        // Splitter занимает 12 px, поэтому его тоже вычитаем: иначе
+        // на низком окне Column переполняется.
+        const splitterHeight = 12.0;
+        final available = (maxHeight - splitterHeight)
+            .clamp(0.0, maxHeight)
+            .toDouble();
+        final minHeight = 220.0.clamp(0.0, available).toDouble();
+        final maxCallHeight = (maxHeight - 180 - splitterHeight)
+            .clamp(minHeight, available)
             .toDouble();
         final callHeight = (_fraction * maxHeight)
             .clamp(minHeight, maxCallHeight)
@@ -1886,7 +1894,7 @@ class _DmCallPaneState extends State<_DmCallPane> {
                   });
                 },
                 child: Container(
-                  height: 12,
+                  height: splitterHeight,
                   color: const Color(0xFF1E1F22),
                   alignment: Alignment.center,
                   child: Container(
@@ -2029,7 +2037,7 @@ class _CallStage extends StatelessWidget {
       return LayoutBuilder(
         builder: (context, constraints) {
           final columns = constraints.maxWidth >= 1100
-              ? 2
+              ? 3
               : constraints.maxWidth >= 620
               ? 2
               : 1;

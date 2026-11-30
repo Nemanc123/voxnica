@@ -8,6 +8,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../core/app_log.dart';
 import '../core/version.dart';
+import 'log_viewer_dialog.dart';
 import '../state/app_controller.dart';
 import '../theme.dart';
 
@@ -1255,6 +1256,11 @@ class _AboutSettings extends StatelessWidget {
             if (AppLog.enabled) ...[
               _InfoRow(label: 'Лог', value: AppLog.path ?? 'ещё не создан'),
               const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => showLogViewer(context),
+                icon: const Icon(Icons.article_outlined, size: 18),
+                label: const Text('Посмотреть лог'),
+              ),
               OutlinedButton.icon(
                 onPressed: () async {
                   final log = AppLog.readTail();

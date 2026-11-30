@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' show Helper;
 import 'package:livekit_client/livekit_client.dart';
+import 'package:volume_controller/volume_controller.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -54,6 +55,12 @@ class VoiceController extends ChangeNotifier {
   bool _canVideo = false;
   bool _canScreenShare = false;
   String? _error;
+
+  /// Системный mute Windows: при выключенном звуке удалённые треки
+  /// останавливаем, иначе WebRTC может продолжать играть через свою сессию.
+  Timer? _systemAudioTimer;
+  bool _systemMuted = false;
+  bool _checkingSystemAudio = false;
 
   /// Уровень своего микрофона 0..1 — для индикатора «вас слышно».
   double _micLevel = 0;
@@ -266,6 +273,7 @@ class VoiceController extends ChangeNotifier {
 
       AppLog.info('voice joined channel=$channelId');
       _room = room;
+      _startSystemAudioMonitor();
       _canVideo = info.canVideo;
       _canScreenShare = info.canScreenShare;
       _listener = room.createListener()
@@ -288,7 +296,7 @@ class VoiceController extends ChangeNotifier {
           AppLog.info('track subscribed kind=${event.track.kind}');
           // Пока звук выключен, новые треки тоже не должны играть.
           if (event.track is RemoteAudioTrack) {
-            if (_deafened) {
+            if (_deafened || _systemMuted) {
               await event.track.stop();
             } else {
               await _applyTrackVolume(event.track as RemoteAudioTrack);
@@ -328,6 +336,9 @@ class VoiceController extends ChangeNotifier {
       _listener = null;
       await _room?.disconnect();
       _room = null;
+      _systemAudioTimer?.cancel();
+      _systemAudioTimer = null;
+      _systemMuted = false;
       _micEnabled = false;
       _deafened = false;
     } finally {
@@ -594,7 +605,7 @@ class VoiceController extends ChangeNotifier {
     // Включение микрофона автоматически снимает глушение.
     if (next && _deafened) {
       _deafened = false;
-      await _setRemoteAudioEnabled(true);
+      await _applyRemoteAudioState();
     }
 
     await _pushState();
@@ -680,9 +691,43 @@ class VoiceController extends ChangeNotifier {
       _micEnabled = false;
     }
 
-    await _setRemoteAudioEnabled(!next);
+    await _applyRemoteAudioState();
     await _pushState();
     notifyListeners();
+  }
+
+  Future<void> _applyRemoteAudioState() {
+    return _setRemoteAudioEnabled(!_deafened && !_systemMuted);
+  }
+
+  void _startSystemAudioMonitor() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    _systemAudioTimer?.cancel();
+    unawaited(_checkSystemAudio());
+    _systemAudioTimer = Timer.periodic(
+      const Duration(milliseconds: 700),
+      (_) => unawaited(_checkSystemAudio()),
+    );
+  }
+
+  Future<void> _checkSystemAudio() async {
+    if (_checkingSystemAudio || _room == null) return;
+    _checkingSystemAudio = true;
+    try {
+      final muted = await VolumeController.instance.isMuted();
+      final volume = await VolumeController.instance.getVolume();
+      final next = muted || volume <= 0.001;
+      if (next != _systemMuted) {
+        _systemMuted = next;
+        AppLog.info('system audio muted=$next');
+        await _applyRemoteAudioState();
+        notifyListeners();
+      }
+    } catch (_) {
+      // Нет устройства вывода или плагин недоступен — не ломаем звонок.
+    } finally {
+      _checkingSystemAudio = false;
+    }
   }
 
   Future<void> _setRemoteAudioEnabled(bool enabled) async {
@@ -717,6 +762,9 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> leave() async {
     AppLog.info('voice leave');
+    _systemAudioTimer?.cancel();
+    _systemAudioTimer = null;
+    _systemMuted = false;
     final room = _room;
     _room = null;
     _listener?.dispose();
@@ -747,6 +795,8 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _systemAudioTimer?.cancel();
+    _systemAudioTimer = null;
     final room = _room;
     _room = null;
     _listener?.dispose();

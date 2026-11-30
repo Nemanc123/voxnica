@@ -80,13 +80,26 @@ services:
     ports:
       - "5350:5350"
     volumes:
-      - voxnica_vds_certs:/etc/letsencrypt:ro
+      - stage_certs:/etc/letsencrypt:ro
       - ./runtime/turn-nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - stage_livekit
     networks:
       - stage_internal
     restart: unless-stopped
+
+  # Одноразовый certbot для stage. Не стартует вместе с контуром:
+  # запускается вручную/по cron через profile certbot.
+  # Webroot — общий с production (публичные ACME-файлы, не секреты);
+  # private key stage лежит только в voxnica_stage_certs.
+  stage_certbot:
+    image: certbot/certbot:latest
+    profiles: ["certbot"]
+    volumes:
+      - stage_certs:/etc/letsencrypt
+      - voxnica_vds_certbot-www:/var/www/certbot
+    networks:
+      - stage_internal
 
   stage_nginx:
     image: nginx@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
@@ -95,7 +108,7 @@ services:
       - "8443:8443"
       - "9443:9443"
     volumes:
-      - voxnica_vds_certs:/etc/letsencrypt:ro
+      - stage_certs:/etc/letsencrypt:ro
       - ./runtime/nginx-stage.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - stage_api
@@ -113,5 +126,8 @@ volumes:
     name: voxnica_stage_pgdata
   stage_redisdata:
     name: voxnica_stage_redisdata
-  voxnica_vds_certs:
+  stage_certs:
+    name: voxnica_stage_certs
+  # Публичный webroot production-nginx: только ACME-челленджи.
+  voxnica_vds_certbot-www:
     external: true

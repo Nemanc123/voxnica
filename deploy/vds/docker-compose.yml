@@ -81,6 +81,7 @@ services:
       dockerfile: Dockerfile
     container_name: dc_vds_api
     environment:
+      APP_ENV: "prod"
       HTTP_ADDR: "0.0.0.0:8080"
       LOG_LEVEL: "info"
       DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"

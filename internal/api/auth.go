@@ -17,6 +17,7 @@ import (
 type AuthHandlers struct {
 	svc             *auth.Service
 	limiter         *rateLimiter
+	registerLimiter *rateLimiter
 	passwordLimiter *rateLimiter
 	trusted         []*net.IPNet
 }
@@ -29,6 +30,7 @@ func NewAuthHandlers(svc *auth.Service, trustedProxies ...string) *AuthHandlers 
 	return &AuthHandlers{
 		svc:             svc,
 		limiter:         newRateLimiter(5, time.Minute),
+		registerLimiter: newRateLimiter(5, time.Minute),
 		passwordLimiter: newRateLimiter(5, time.Minute),
 		trusted:         parseTrustedProxies(trustedProxies),
 	}
@@ -134,6 +136,14 @@ func toAuthResponse(res auth.Result) authResponse {
 }
 
 func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
+	// Регистрация тоже считает argon2, поэтому ограничиваем её до разбора
+	// тела: иначе бот может занять все hash-слоты мусорными запросами.
+	if !h.registerLimiter.Allow(h.clientIP(r)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "слишком много регистраций, попробуйте через минуту")
+		return
+	}
+
 	var req registerRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "тело запроса должно быть JSON-объектом")

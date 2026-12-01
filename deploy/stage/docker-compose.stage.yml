@@ -41,6 +41,7 @@ services:
     image: voxnica_vds-api:1.0.21-stage-20261130
     container_name: dc_stage_api
     environment:
+      APP_ENV: "stage"
       HTTP_ADDR: "0.0.0.0:8080"
       LOG_LEVEL: "info"
       DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@stage_postgres:5432/${POSTGRES_DB}?sslmode=disable"

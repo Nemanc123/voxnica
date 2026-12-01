@@ -23,6 +23,11 @@ var (
 const (
 	MinPasswordLen = 10
 	maxPasswordLen = 256
+
+	// maxConcurrentHashes ограничивает суммарную память argon2: один хеш
+	// занимает 64 МиБ, четыре — 256 МиБ. Без этого параллельные регистрации
+	// могут выесть RAM и уронить процесс.
+	maxConcurrentHashes = 4
 )
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9_.-]{2,32}$`)
@@ -37,6 +42,7 @@ type Service struct {
 	issuer     *TokenIssuer
 	refreshTTL time.Duration
 	now        func() time.Time
+	hashSlots  chan struct{}
 }
 
 func NewService(st *store.Store, secret string, accessTTL, refreshTTL time.Duration) *Service {
@@ -45,7 +51,20 @@ func NewService(st *store.Store, secret string, accessTTL, refreshTTL time.Durat
 		issuer:     NewTokenIssuer(secret, accessTTL),
 		refreshTTL: refreshTTL,
 		now:        time.Now,
+		hashSlots:  make(chan struct{}, maxConcurrentHashes),
 	}
+}
+
+func (s *Service) hashPassword(password string) (string, error) {
+	s.hashSlots <- struct{}{}
+	defer func() { <-s.hashSlots }()
+	return HashPassword(password)
+}
+
+func (s *Service) verifyPassword(password, hash string) (bool, error) {
+	s.hashSlots <- struct{}{}
+	defer func() { <-s.hashSlots }()
+	return VerifyPassword(password, hash)
 }
 
 // Result — то, что получает клиент после успешного входа.
@@ -81,7 +100,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Result, error
 		return Result{}, fmt.Errorf("%w: некорректная почта", ErrValidation)
 	}
 
-	hash, err := HashPassword(password)
+	hash, err := s.hashPassword(password)
 	if err != nil {
 		return Result{}, err
 	}
@@ -117,14 +136,14 @@ func (s *Service) Login(ctx context.Context, login, password, userAgent, ip stri
 	user, err := s.store.UserByLogin(ctx, login)
 	if errors.Is(err, store.ErrNotFound) {
 		// Считаем хеш впустую, чтобы время ответа не выдавало отсутствие аккаунта.
-		_, _ = VerifyPassword(password, dummyHash)
+		_, _ = s.verifyPassword(password, dummyHash)
 		return Result{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return Result{}, err
 	}
 
-	ok, err := VerifyPassword(password, user.PasswordHash)
+	ok, err := s.verifyPassword(password, user.PasswordHash)
 	if err != nil {
 		return Result{}, fmt.Errorf("проверка пароля: %w", err)
 	}
@@ -200,7 +219,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, current, next stri
 		return err
 	}
 
-	ok, err := VerifyPassword(current, user.PasswordHash)
+	ok, err := s.verifyPassword(current, user.PasswordHash)
 	if err != nil {
 		return fmt.Errorf("проверка текущего пароля: %w", err)
 	}
@@ -211,7 +230,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, current, next stri
 		return fmt.Errorf("%w: новый пароль должен отличаться от текущего", ErrValidation)
 	}
 
-	hash, err := HashPassword(next)
+	hash, err := s.hashPassword(next)
 	if err != nil {
 		return err
 	}

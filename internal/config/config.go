@@ -6,6 +6,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 )
 
 type Config struct {
+	AppEnv      string
 	HTTPAddr    string
 	DatabaseURL string
 	LogLevel    slog.Level
@@ -41,6 +43,7 @@ type Config struct {
 
 func Load() Config {
 	return Config{
+		AppEnv:      strings.ToLower(env("APP_ENV", "dev")),
 		HTTPAddr:    env("HTTP_ADDR", ":8080"),
 		DatabaseURL: env("DATABASE_URL", "postgres://dc:devpass@localhost:5432/voxnica?sslmode=disable"),
 		LogLevel:    parseLevel(env("LOG_LEVEL", "info")),
@@ -63,6 +66,45 @@ func Load() Config {
 		LiveKitAPISecret: env("LIVEKIT_API_SECRET", "secret"),
 		LiveKitTokenTTL:  parseDuration("LIVEKIT_TOKEN_TTL", 10*time.Minute),
 	}
+}
+
+// Validate не даёт production/stage стартовать с dev-секретами и
+// локальными адресами. В dev-режиме проверки отключены.
+func (c Config) Validate() error {
+	if c.AppEnv == "dev" {
+		return nil
+	}
+
+	const minSecretLen = 32
+	var problems []string
+	check := func(ok bool, message string) {
+		if !ok {
+			problems = append(problems, message)
+		}
+	}
+
+	check(len(c.JWTSecret) >= minSecretLen && c.JWTSecret != "dev-secret-change-me",
+		"JWT_SECRET must be a random value of at least 32 characters")
+	check(c.LiveKitAPIKey != "" && c.LiveKitAPIKey != "devkey",
+		"LIVEKIT_API_KEY must not be the development key")
+	check(len(c.LiveKitAPISecret) >= minSecretLen && c.LiveKitAPISecret != "secret",
+		"LIVEKIT_API_SECRET must be a random value of at least 32 characters")
+	check(len(c.StorageSecretKey) >= minSecretLen && c.StorageSecretKey != "devstorage123",
+		"STORAGE_SECRET_KEY must be a random value of at least 32 characters")
+	check(c.StorageAccessKey != "" && c.StorageAccessKey != "dcstorage",
+		"STORAGE_ACCESS_KEY must not be the development key")
+	check(!strings.Contains(c.DatabaseURL, "devpass"),
+		"DATABASE_URL must not use the development password")
+	check(strings.HasPrefix(c.LiveKitURL, "wss://"),
+		"LIVEKIT_URL must use wss:// outside dev")
+	check(!strings.HasPrefix(c.StorageEndpoint, "localhost") &&
+		!strings.HasPrefix(c.StorageEndpoint, "127.0.0.1"),
+		"STORAGE_ENDPOINT must not point to localhost outside dev")
+
+	if len(problems) > 0 {
+		return fmt.Errorf("unsafe %s configuration: %s", c.AppEnv, strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 func parseDuration(key string, fallback time.Duration) time.Duration {

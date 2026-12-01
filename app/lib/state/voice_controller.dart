@@ -289,6 +289,12 @@ class VoiceController extends ChangeNotifier {
             deviceId: _selectedOutputId ?? settings.outputDeviceId,
           ),
           defaultCameraCaptureOptions: cameraOptions,
+          defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
+            // 720p/15 и 1.5 Мбит/с вместо 1080p/2.5 Мбит/с: на слабом
+            // Wi-Fi публикация экрана чаще получает `publish time out`,
+            // и зрители не видят демонстрацию.
+            params: VideoParametersPresets.screenShareH720FPS15,
+          ),
           adaptiveStream: true,
           dynacast: true,
         ),
@@ -309,6 +315,7 @@ class VoiceController extends ChangeNotifier {
         ..on<RoomReconnectedEvent>((_) {
           AppLog.info('room reconnected');
           unawaited(_scheduleMicCheck());
+          unawaited(_resubscribeScreenShares());
         })
         ..on<RoomDisconnectedEvent>((event) {
           AppLog.info('room disconnected reason=${event.reason}');
@@ -347,6 +354,16 @@ class VoiceController extends ChangeNotifier {
             }
           }
           notifyListeners();
+        })
+        ..on<TrackPublishedEvent>((event) {
+          if (event.publication.kind == TrackType.VIDEO &&
+              event.publication.source == TrackSource.screenShareVideo) {
+            AppLog.info(
+              'screen share published participant=${event.participant.identity} '
+              'sid=${event.publication.sid}',
+            );
+            unawaited(_ensureScreenShareSubscribed(event.publication));
+          }
         })
         ..on<TrackSubscribedEvent>((event) async {
           AppLog.info(
@@ -759,6 +776,39 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
+  /// Экран иногда публикуется, но подписчик не успевает подписаться
+  /// (track cannot be found / notFoundTimeout в LiveKit). Повторяем
+  /// подписку на новую публикацию и после reconnect.
+  Future<void> _ensureScreenShareSubscribed(
+    RemoteTrackPublication publication,
+  ) async {
+    if (publication.subscribed) return;
+
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (publication.subscribed) return;
+
+    try {
+      await publication.subscribe();
+      AppLog.info('screen share subscribe requested sid=${publication.sid}');
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'screen share subscribe');
+    }
+  }
+
+  Future<void> _resubscribeScreenShares() async {
+    final room = _room;
+    if (room == null) return;
+
+    for (final participant in room.remoteParticipants.values) {
+      for (final publication in participant.videoTrackPublications) {
+        if (publication.source == TrackSource.screenShareVideo &&
+            !publication.subscribed) {
+          await _ensureScreenShareSubscribed(publication);
+        }
+      }
+    }
+  }
+
   void _startMicWatchdog() {
     _micWatchdog?.cancel();
     _micWatchdog = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -913,7 +963,11 @@ class VoiceController extends ChangeNotifier {
 
       final options = sourceId == null || sourceId.isEmpty
           ? null
-          : ScreenShareCaptureOptions(sourceId: sourceId, maxFrameRate: 15);
+          : ScreenShareCaptureOptions(
+              sourceId: sourceId,
+              maxFrameRate: 15,
+              params: VideoParametersPresets.screenShareH720FPS15,
+            );
       await room.localParticipant?.setScreenShareEnabled(
         next,
         screenShareCaptureOptions: options,

@@ -48,6 +48,30 @@ func TestPushAfterCloseDoesNotPanic(t *testing.T) {
 	client.push([]byte("event"))
 }
 
+func TestHandlerRevokeSessionsClosesSocket(t *testing.T) {
+	hub := NewHub()
+	store := NewSessionStore()
+	session := store.Create("user-1", []string{"g1"})
+	client := newClient(hub, nil, session, store)
+	hub.Attach(session, client)
+
+	h := &Handler{hub: hub, sessions: store}
+	h.RevokeSessions("user-1", session.ID)
+
+	if hub.IsAttached(session) {
+		t.Fatal("сокет должен быть отвязан")
+	}
+	if !client.closed.Load() {
+		t.Fatal("клиент должен быть закрыт")
+	}
+	if _, ok := store.Get(session.ID); ok {
+		t.Fatal("сессия не должна возобновляться после logout")
+	}
+	if hub.IsOnline("user-1") {
+		t.Fatal("пользователь должен быть offline")
+	}
+}
+
 func TestSessionStoreSweepDoesNotDelete(t *testing.T) {
 	store := NewSessionStore()
 	now := time.Now()

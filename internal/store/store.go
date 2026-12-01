@@ -213,6 +213,17 @@ func (s *Store) RevokeSession(ctx context.Context, id string) error {
 	return nil
 }
 
+// ConsumeSession атомарно отзывает сессию при ротации refresh-токена.
+// false — сессию уже отозвал другой запрос; новый токен выдавать нельзя.
+func (s *Store) ConsumeSession(ctx context.Context, id string) (bool, error) {
+	const query = `UPDATE user_sessions SET revoked_at = now() WHERE id = $1::uuid AND revoked_at IS NULL`
+	tag, err := s.db.Exec(ctx, query, id)
+	if err != nil {
+		return false, fmt.Errorf("ротация сессии: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // RevokeAllSessions — выход со всех устройств и реакция на кражу refresh-токена.
 func (s *Store) RevokeAllSessions(ctx context.Context, userID string) error {
 	const query = `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1::uuid AND revoked_at IS NULL`

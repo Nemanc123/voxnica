@@ -28,7 +28,12 @@ type Session struct {
 	Guilds    []string
 	ExpiresAt time.Time
 
-	seq atomic.Int64
+	seq     atomic.Int64
+	revoked atomic.Bool
+
+	// resumeMu сериализует выдачу READY/RESUMED с Attach и публикациями:
+	// событие не должно получить seq между снимком буфера и Attach.
+	resumeMu sync.Mutex
 
 	mu       sync.Mutex
 	buffer   [][]byte // готовые кадры DISPATCH
@@ -48,8 +53,18 @@ func (s *Session) nextSeq() int64 { return s.seq.Add(1) }
 // appendDispatch присваивает событию номер, кодирует его, кладёт в буфер
 // и возвращает готовый кадр. Вызывается и для онлайн-, и для офлайн-сессий.
 func (s *Session) appendDispatch(eventType string, data any) ([]byte, error) {
-	seq := s.nextSeq()
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
+	return s.appendDispatchLocked(eventType, data)
+}
 
+// appendDispatchLocked — то же, но resumeMu уже удерживается вызывающим
+// (READY/RESUMED в обработчике рукопожатия).
+func (s *Session) appendDispatchLocked(eventType string, data any) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	seq := s.seq.Add(1)
 	payload, err := json.Marshal(envelope{
 		Op: OpDispatch,
 		T:  eventType,
@@ -60,7 +75,7 @@ func (s *Session) appendDispatch(eventType string, data any) ([]byte, error) {
 		return nil, err
 	}
 
-	s.record(seq, payload)
+	s.recordLocked(seq, payload)
 	return payload, nil
 }
 
@@ -68,7 +83,10 @@ func (s *Session) appendDispatch(eventType string, data any) ([]byte, error) {
 func (s *Session) record(seq int64, payload []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recordLocked(seq, payload)
+}
 
+func (s *Session) recordLocked(seq int64, payload []byte) {
 	if len(s.buffer) == 0 {
 		s.firstSeq = seq
 	}
@@ -84,6 +102,13 @@ func (s *Session) record(seq int64, payload []byte) {
 // ok == false означает дыру: запрошенный seq старше буфера,
 // догнать нельзя, нужен полный IDENTIFY.
 func (s *Session) eventsAfter(seq int64) ([][]byte, bool) {
+	s.resumeMu.Lock()
+	defer s.resumeMu.Unlock()
+	return s.eventsAfterLocked(seq)
+}
+
+// eventsAfterLocked — то же, но resumeMu уже удерживается вызывающим.
+func (s *Session) eventsAfterLocked(seq int64) ([][]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -136,7 +161,7 @@ func (st *SessionStore) Get(id string) (*Session, bool) {
 	defer st.mu.Unlock()
 
 	session, ok := st.sessions[id]
-	if !ok {
+	if !ok || session.revoked.Load() {
 		return nil, false
 	}
 	if st.now().After(session.ExpiresAt) {
@@ -154,7 +179,7 @@ func (st *SessionStore) Sweep(now time.Time) []*Session {
 
 	var expired []*Session
 	for _, session := range st.sessions {
-		if now.After(session.ExpiresAt) {
+		if !session.revoked.Load() && now.After(session.ExpiresAt) {
 			expired = append(expired, session)
 		}
 	}
@@ -163,6 +188,9 @@ func (st *SessionStore) Sweep(now time.Time) []*Session {
 
 // Touch продлевает жизнь сессии после переподключения.
 func (st *SessionStore) Touch(session *Session) {
+	if session.revoked.Load() {
+		return
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	session.ExpiresAt = st.now().Add(sessionTTL)
@@ -172,7 +200,27 @@ func (st *SessionStore) Touch(session *Session) {
 func (st *SessionStore) Delete(id string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if session, ok := st.sessions[id]; ok {
+		session.revoked.Store(true)
+	}
 	delete(st.sessions, id)
+}
+
+// DeleteForUser удаляет сессии пользователя; sessionID == "" — все.
+// Нужен при logout/смене пароля, чтобы старый сокет нельзя было возобновить.
+func (st *SessionStore) DeleteForUser(userID, sessionID string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	for id, session := range st.sessions {
+		if session.UserID != userID {
+			continue
+		}
+		if sessionID == "" || session.ID == sessionID {
+			session.revoked.Store(true)
+			delete(st.sessions, id)
+		}
+	}
 }
 
 // Len — для тестов и метрик.

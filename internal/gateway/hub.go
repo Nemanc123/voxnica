@@ -106,6 +106,10 @@ func (h *Hub) Attach(session *Session, client *Client) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	if session.revoked.Load() {
+		return false
+	}
+
 	for _, guildID := range session.Guilds {
 		if h.byGuild[guildID] == nil {
 			h.byGuild[guildID] = make(map[*Session]struct{})
@@ -163,6 +167,42 @@ func (h *Hub) Detach(session *Session, client *Client) bool {
 
 	delete(h.online, session.UserID)
 	return true
+}
+
+// RevokeSessions закрывает живые сокеты пользователя и снимает подписки.
+// sessionID == "" — все сессии (logout-all, смена пароля).
+func (h *Hub) RevokeSessions(userID, sessionID string) int {
+	h.mu.Lock()
+	var closed []*Client
+	for session := range h.byUser[userID] {
+		if sessionID != "" && session.ID != sessionID {
+			continue
+		}
+		session.revoked.Store(true)
+		if client, ok := h.clients[session]; ok {
+			closed = append(closed, client)
+			delete(h.clients, session)
+			h.online[userID]--
+		}
+		for _, guildID := range session.Guilds {
+			if subscribers, ok := h.byGuild[guildID]; ok {
+				delete(subscribers, session)
+				if len(subscribers) == 0 {
+					delete(h.byGuild, guildID)
+				}
+			}
+		}
+		delete(h.byUser[userID], session)
+	}
+	if h.online[userID] <= 0 {
+		delete(h.online, userID)
+	}
+	h.mu.Unlock()
+
+	for _, client := range closed {
+		client.close()
+	}
+	return len(closed)
 }
 
 // Drop полностью убирает сессию (истекла или клиент вышел).

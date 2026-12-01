@@ -14,12 +14,30 @@ import (
 	"github.com/Nemanc123/voxnica/internal/store"
 )
 
+// SessionRevoker закрывает живые WebSocket-сессии после logout/смены пароля.
+type SessionRevoker interface {
+	RevokeSessions(userID, sessionID string)
+}
+
 type AuthHandlers struct {
 	svc             *auth.Service
 	limiter         *rateLimiter
 	registerLimiter *rateLimiter
 	passwordLimiter *rateLimiter
 	trusted         []*net.IPNet
+	revoker         SessionRevoker
+}
+
+// SetSessionRevoker подключает gateway: logout должен рвать не только
+// refresh-сессию, но и живой сокет. Вызывается из main после создания hub.
+func (h *AuthHandlers) SetSessionRevoker(revoker SessionRevoker) {
+	h.revoker = revoker
+}
+
+func (h *AuthHandlers) revokeSessions(userID, sessionID string) {
+	if h.revoker != nil && userID != "" {
+		h.revoker.RevokeSessions(userID, sessionID)
+	}
 }
 
 // NewAuthHandlers принимает список доверенных прокси (CIDR или IP).
@@ -205,6 +223,7 @@ func (h *AuthHandlers) Refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
+	userID, _ := UserIDFrom(r.Context())
 	sessionID, ok := SessionIDFrom(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "нет активной сессии")
@@ -215,6 +234,7 @@ func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 		mapAuthError(w, err)
 		return
 	}
+	h.revokeSessions(userID, sessionID)
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -230,6 +250,7 @@ func (h *AuthHandlers) LogoutAll(w http.ResponseWriter, r *http.Request) {
 		mapAuthError(w, err)
 		return
 	}
+	h.revokeSessions(userID, "")
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -257,6 +278,7 @@ func (h *AuthHandlers) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		mapAuthError(w, err)
 		return
 	}
+	h.revokeSessions(userID, "")
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -316,6 +338,7 @@ func (h *AuthHandlers) RevokeSession(w http.ResponseWriter, r *http.Request) {
 		mapAuthError(w, err)
 		return
 	}
+	h.revokeSessions(userID, sessionID)
 
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -134,20 +134,28 @@ func (h *Handler) handleIdentify(r *http.Request, conn *websocket.Conn, raw json
 		"heartbeat_interval": int64(heartbeatInterval / time.Millisecond),
 	}
 
-	payload, err := session.appendDispatch("READY", ready)
+	// Держим resumeMu до Attach: публикация не должна получить seq между
+	// READY и подключением клиента, иначе она потеряется.
+	session.resumeMu.Lock()
+	payload, err := session.appendDispatchLocked("READY", ready)
 	if err != nil {
+		session.resumeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
 
 	_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+		session.resumeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
 
 	client := newClient(h.hub, conn, session, h.sessions)
-	if becameOnline := h.hub.Attach(session, client); becameOnline {
+	becameOnline := h.hub.Attach(session, client)
+	session.resumeMu.Unlock()
+
+	if becameOnline {
 		h.announcePresence(session, "online")
 	}
 
@@ -185,8 +193,12 @@ func (h *Handler) handleResume(r *http.Request, conn *websocket.Conn, raw json.R
 		return
 	}
 
-	events, ok := session.eventsAfter(data.Seq)
+	// Снимок буфера, RESUMED и Attach — под одним resumeMu: публикация
+	// не должна получить seq меньше RESUMED и остаться неотправленной.
+	session.resumeMu.Lock()
+	events, ok := session.eventsAfterLocked(data.Seq)
 	if !ok {
+		session.resumeMu.Unlock()
 		_ = conn.WriteJSON(envelope{Op: OpInvalidSession})
 		closeWithCode(conn, closeInvalidSession, "sequence too old")
 		return
@@ -198,23 +210,33 @@ func (h *Handler) handleResume(r *http.Request, conn *websocket.Conn, raw json.R
 	_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
 	for _, payload := range events {
 		if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			session.resumeMu.Unlock()
 			_ = conn.Close()
 			return
 		}
 	}
 
-	resumed, err := session.appendDispatch("RESUMED", map[string]any{})
+	resumed, err := session.appendDispatchLocked("RESUMED", map[string]any{})
 	if err != nil {
+		session.resumeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
 	if err := conn.WriteMessage(websocket.TextMessage, resumed); err != nil {
+		session.resumeMu.Unlock()
 		_ = conn.Close()
 		return
 	}
 
 	client := newClient(h.hub, conn, session, h.sessions)
-	if becameOnline := h.hub.Attach(session, client); becameOnline {
+	becameOnline := h.hub.Attach(session, client)
+	session.resumeMu.Unlock()
+
+	if session.revoked.Load() {
+		_ = conn.Close()
+		return
+	}
+	if becameOnline {
 		h.announcePresence(session, "online")
 	}
 
@@ -251,6 +273,13 @@ func (h *Handler) SweepExpired(ctx context.Context, interval time.Duration) {
 			}
 		}
 	}
+}
+
+// RevokeSessions закрывает WebSocket-сессии после logout/смены пароля.
+// sessionID == "" — все сессии пользователя.
+func (h *Handler) RevokeSessions(userID, sessionID string) {
+	h.sessions.DeleteForUser(userID, sessionID)
+	h.hub.RevokeSessions(userID, sessionID)
 }
 
 // announcePresence сообщает гильдиям о смене статуса участника.

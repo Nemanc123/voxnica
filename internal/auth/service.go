@@ -189,8 +189,14 @@ func (s *Service) Refresh(ctx context.Context, refreshToken, userAgent, ip strin
 		return Result{}, err
 	}
 
-	if err := s.store.RevokeSession(ctx, session.ID); err != nil {
+	consumed, err := s.store.ConsumeSession(ctx, session.ID)
+	if err != nil {
 		return Result{}, err
+	}
+	if !consumed {
+		// Гонка двух refresh с одним токеном: второй не должен получить
+		// ещё одну валидную сессию и не должен гасить все сессии.
+		return Result{}, ErrSessionInvalid
 	}
 
 	return s.startSession(ctx, user, userAgent, ip)

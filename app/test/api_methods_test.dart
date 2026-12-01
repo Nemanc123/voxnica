@@ -291,4 +291,49 @@ void main() {
     expect(captured!.url.queryParameters['after'], '42');
     expect(captured!.url.queryParameters.containsKey('before'), isFalse);
   });
+
+  test('refresh после logout не воскрешает сессию', () async {
+    final refreshStarted = Completer<void>();
+    final refreshResult = Completer<http.Response>();
+    var sessionsCalls = 0;
+
+    final api = await buildClient(
+      handler: (request) async {
+        final path = request.url.path;
+        if (path == '/api/v1/auth/sessions') {
+          sessionsCalls++;
+          if (sessionsCalls == 1) {
+            return http.Response(
+              '{"error":{"code":"unauthorized","message":"no"}}',
+              401,
+            );
+          }
+          return http.Response('{"sessions":[]}', 200);
+        }
+        if (path == '/api/v1/auth/refresh') {
+          if (!refreshStarted.isCompleted) refreshStarted.complete();
+          return refreshResult.future;
+        }
+        if (path == '/api/v1/auth/logout') {
+          return http.Response('', 204);
+        }
+        throw StateError('неожиданный запрос: ${request.method} $path');
+      },
+    );
+
+    final request = api.sessions();
+    await refreshStarted.future;
+    await api.logout();
+    expect(api.isAuthenticated, isFalse);
+
+    refreshResult.complete(
+      http.Response(
+        '{"user":{"id":"me","username":"me"},'
+        '"access_token":"new","refresh_token":"new"}',
+        200,
+      ),
+    );
+    await expectLater(request, throwsA(isA<ApiException>()));
+    expect(api.isAuthenticated, isFalse);
+  });
 }

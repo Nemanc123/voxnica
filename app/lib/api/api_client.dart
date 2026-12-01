@@ -43,6 +43,7 @@ class ApiClient {
 
   AuthSession? _session;
   Future<bool>? _refreshing;
+  int _sessionEpoch = 0;
 
   User? get user => _session?.user;
   bool get isAuthenticated => _session != null;
@@ -65,10 +66,18 @@ class ApiClient {
         DateTime.now().isAfter(expiresAt.subtract(const Duration(seconds: 30)));
 
     if (soon && await _refresh()) {
-      return _session!.accessToken;
+      final current = _session;
+      if (current == null) {
+        throw const ApiException(401, 'unauthorized', 'Нужно войти заново');
+      }
+      return current.accessToken;
     }
 
-    return session.accessToken;
+    final current = _session;
+    if (current == null) {
+      throw const ApiException(401, 'unauthorized', 'Нужно войти заново');
+    }
+    return current.accessToken;
   }
 
   Future<AuthSession> login(String login, String password) async {
@@ -523,11 +532,15 @@ class ApiClient {
 
     final future = _doRefresh();
     _refreshing = future;
-    future.whenComplete(() => _refreshing = null);
+    future.whenComplete(() {
+      // Старый refresh не должен обнулить более новый.
+      if (identical(_refreshing, future)) _refreshing = null;
+    });
     return future;
   }
 
   Future<bool> _doRefresh() async {
+    final epoch = _sessionEpoch;
     final refreshToken = _session?.refreshToken;
     if (refreshToken == null) return false;
 
@@ -541,6 +554,9 @@ class ApiClient {
       );
       if (json == null) return false;
 
+      // Пока шёл refresh, пользователь мог выйти или войти другим аккаунтом.
+      if (epoch != _sessionEpoch) return false;
+
       final session = AuthSession.fromJson(json);
       await _setSession(session);
       return true;
@@ -548,7 +564,8 @@ class ApiClient {
       // Только явный отказ сервера означает, что refresh больше не годится.
       // Таймаут или 5xx — это сеть; сессию сохраняем, иначе плохой канал
       // разлогинивает пользователя.
-      if (error.status == 401 || error.status == 403) {
+      if (epoch == _sessionEpoch &&
+          (error.status == 401 || error.status == 403)) {
         await _clearSession();
       }
       return false;
@@ -559,11 +576,15 @@ class ApiClient {
   }
 
   Future<void> _setSession(AuthSession session) async {
+    _sessionEpoch++;
+    _refreshing = null;
     _session = session;
     await _store.save(session);
   }
 
   Future<void> _clearSession() async {
+    _sessionEpoch++;
+    _refreshing = null;
     _session = null;
     await _store.clear();
   }

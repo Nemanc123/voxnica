@@ -116,25 +116,46 @@ func (h *Hub) Attach(session *Session, client *Client) bool {
 		h.byUser[session.UserID] = make(map[*Session]struct{})
 	}
 	h.byUser[session.UserID][session] = struct{}{}
-	h.clients[session] = client
 
+	// Повторный RESUME мог прийти на новое соединение, пока старое ещё
+	// живо. Заменяем клиента, но не увеличиваем online второй раз.
+	if previous, ok := h.clients[session]; ok {
+		h.clients[session] = client
+		if previous != client {
+			previous.close()
+		}
+		return false
+	}
+
+	h.clients[session] = client
 	becameOnline := h.online[session.UserID] == 0
 	h.online[session.UserID]++
 	return becameOnline
 }
 
+// IsAttached сообщает, есть ли у сессии активное соединение.
+func (h *Hub) IsAttached(session *Session) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ok := h.clients[session]
+	return ok
+}
+
 // Detach отвязывает соединение, но оставляет сессию подписанной.
 // Возвращает true, если это было последнее соединение пользователя.
-func (h *Hub) Detach(session *Session) bool {
+//
+// client обязателен: старое соединение после RESUME могло быть заменено
+// новым и не должно снимать его при закрытии.
+func (h *Hub) Detach(session *Session, client *Client) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	_, wasOnline := h.clients[session]
-	delete(h.clients, session)
-	if !wasOnline {
+	current, wasOnline := h.clients[session]
+	if !wasOnline || current != client {
 		return false
 	}
 
+	delete(h.clients, session)
 	h.online[session.UserID]--
 	if h.online[session.UserID] > 0 {
 		return false

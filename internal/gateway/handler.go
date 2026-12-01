@@ -146,7 +146,7 @@ func (h *Handler) handleIdentify(r *http.Request, conn *websocket.Conn, raw json
 		return
 	}
 
-	client := newClient(h.hub, conn, session)
+	client := newClient(h.hub, conn, session, h.sessions)
 	if becameOnline := h.hub.Attach(session, client); becameOnline {
 		h.announcePresence(session, "online")
 	}
@@ -213,7 +213,7 @@ func (h *Handler) handleResume(r *http.Request, conn *websocket.Conn, raw json.R
 		return
 	}
 
-	client := newClient(h.hub, conn, session)
+	client := newClient(h.hub, conn, session, h.sessions)
 	if becameOnline := h.hub.Attach(session, client); becameOnline {
 		h.announcePresence(session, "online")
 	}
@@ -223,6 +223,34 @@ func (h *Handler) handleResume(r *http.Request, conn *websocket.Conn, raw json.R
 
 	go client.writePump()
 	client.readPump()
+}
+
+// SweepExpired удаляет сессии, которые истекли и не имеют активного
+// соединения. Сессии с живым сокетом продлеваются, чтобы долгий звонок или
+// открытый клиент не терял RESUME.
+func (h *Handler) SweepExpired(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			for _, session := range h.sessions.Sweep(now) {
+				if h.hub.IsAttached(session) {
+					h.sessions.Touch(session)
+					continue
+				}
+				h.sessions.Delete(session.ID)
+				h.hub.Drop(session)
+			}
+		}
+	}
 }
 
 // announcePresence сообщает гильдиям о смене статуса участника.

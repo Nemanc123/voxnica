@@ -60,7 +60,7 @@ func TestHubIsOnlineAndFriendPresence(t *testing.T) {
 		t.Fatal("событие присутствия другу не доставлено")
 	}
 
-	hub.Detach(session)
+	hub.Detach(session, client)
 	if hub.IsOnline("user-1") {
 		t.Fatal("после единственного Detach пользователь не в сети")
 	}
@@ -89,7 +89,7 @@ func TestHubPresenceTracksFirstAndLastConnection(t *testing.T) {
 	}
 
 	// Закрываем одно — пользователь ещё онлайн.
-	if hub.Detach(session2) {
+	if hub.Detach(session2, client2) {
 		t.Fatal("пока живо второе соединение, офлайн объявлять нельзя")
 	}
 	if got := hub.OnlineUsers("g1"); len(got) != 1 {
@@ -97,7 +97,7 @@ func TestHubPresenceTracksFirstAndLastConnection(t *testing.T) {
 	}
 
 	// Закрываем последнее — теперь офлайн.
-	if !hub.Detach(session1) {
+	if !hub.Detach(session1, client1) {
 		t.Fatal("последнее соединение должно давать переход в офлайн")
 	}
 	if got := hub.OnlineUsers("g1"); len(got) != 0 {

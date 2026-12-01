@@ -140,10 +140,25 @@ func (st *SessionStore) Get(id string) (*Session, bool) {
 		return nil, false
 	}
 	if st.now().After(session.ExpiresAt) {
-		delete(st.sessions, id)
+		// Не удаляем здесь: подписки в Hub снимает janitor через Sweep.
 		return nil, false
 	}
 	return session, true
+}
+
+// Sweep возвращает истёкшие сессии, не удаляя их: Handler решает, есть ли
+// у сессии активное соединение, и только потом удаляет.
+func (st *SessionStore) Sweep(now time.Time) []*Session {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	var expired []*Session
+	for _, session := range st.sessions {
+		if now.After(session.ExpiresAt) {
+			expired = append(expired, session)
+		}
+	}
+	return expired
 }
 
 // Touch продлевает жизнь сессии после переподключения.

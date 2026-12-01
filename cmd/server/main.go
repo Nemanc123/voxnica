@@ -148,6 +148,7 @@ func run() error {
 	messageHandlers := api.NewMessageHandlers(chatService)
 	presenceHandlers := api.NewPresenceHandlers(hub, guildService)
 	gatewayHandler := gateway.NewHandler(hub, authService, guildService)
+	go gatewayHandler.SweepExpired(ctx, time.Minute)
 
 	if cfg.LiveKitAPISecret == "secret" {
 		slog.Warn("using LiveKit development keys (devkey/secret)")

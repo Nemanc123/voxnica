@@ -27,24 +27,43 @@ type envelope struct {
 // Client — одно активное соединение. Буфер событий живёт в Session,
 // поэтому потеря соединения не теряет события.
 type Client struct {
-	hub     *Hub
-	conn    *websocket.Conn
-	session *Session
-	send    chan []byte
-	closed  atomic.Bool
+	hub      *Hub
+	conn     *websocket.Conn
+	session  *Session
+	sessions *SessionStore
+	send     chan []byte
+	done     chan struct{}
+	closed   atomic.Bool
 }
 
-func newClient(hub *Hub, conn *websocket.Conn, session *Session) *Client {
+func newClient(hub *Hub, conn *websocket.Conn, session *Session, stores ...*SessionStore) *Client {
+	var store *SessionStore
+	if len(stores) > 0 {
+		store = stores[0]
+	}
 	return &Client{
-		hub:     hub,
-		conn:    conn,
-		session: session,
-		send:    make(chan []byte, sendBuffer),
+		hub:      hub,
+		conn:     conn,
+		session:  session,
+		sessions: store,
+		send:     make(chan []byte, sendBuffer),
+		done:     make(chan struct{}),
+	}
+}
+
+// touchSession продлевает TTL сессии. Вызывается на heartbeat/pong и при
+// отключении, чтобы активное соединение не считалось истёкшим.
+func (c *Client) touchSession() {
+	if c.sessions != nil {
+		c.sessions.Touch(c.session)
 	}
 }
 
 // push ставит готовый кадр в очередь записи.
 func (c *Client) push(payload []byte) {
+	if c.closed.Load() {
+		return
+	}
 	select {
 	case c.send <- payload:
 	default:
@@ -68,7 +87,7 @@ func (c *Client) sendFrame(env envelope) {
 
 func (c *Client) close() {
 	if c.closed.CompareAndSwap(false, true) {
-		close(c.send)
+		close(c.done)
 	}
 }
 
@@ -82,6 +101,10 @@ func (c *Client) writePump() {
 
 	for {
 		select {
+		case <-c.done:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+			return
 		case message, ok := <-c.send:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
@@ -106,7 +129,10 @@ func (c *Client) readPump() {
 	defer func() {
 		// Сессию не удаляем: снимаем только соединение, чтобы события
 		// продолжали копиться до переподключения.
-		becameOffline := c.hub.Detach(c.session)
+		becameOffline := c.hub.Detach(c.session, c)
+		if becameOffline || c.hub.IsAttached(c.session) {
+			c.touchSession()
+		}
 		if becameOffline {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			for _, guildID := range c.session.Guilds {
@@ -125,6 +151,7 @@ func (c *Client) readPump() {
 	c.conn.SetReadLimit(4096)
 	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
+		c.touchSession()
 		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 
@@ -133,6 +160,7 @@ func (c *Client) readPump() {
 		if err != nil {
 			return
 		}
+		c.touchSession()
 		_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 
 		var env envelope

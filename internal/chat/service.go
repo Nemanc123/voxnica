@@ -30,6 +30,8 @@ const (
 	// MaxAttachmentBytes — предел на один файл.
 	MaxAttachmentBytes = 25 << 20
 	MaxFilenameLen     = 255
+	MaxAttachments     = 10
+	MaxContentTypeLen  = 255
 )
 
 // Event — то, что уходит подписчикам через шлюз.
@@ -160,11 +162,6 @@ func (s *Service) PostWithAttachments(ctx context.Context, actorID, channelID, c
 }
 
 func (s *Service) post(ctx context.Context, actorID, channelID, content string, replyTo *string, attachments []store.CreateAttachmentParams) (store.Message, []store.Attachment, error) {
-	channel, err := s.authorize(ctx, actorID, channelID, perms.SendMessages)
-	if err != nil {
-		return store.Message{}, nil, err
-	}
-
 	content = strings.TrimSpace(content)
 	if content == "" && len(attachments) == 0 {
 		return store.Message{}, nil, fmt.Errorf("%w: сообщение не может быть пустым", ErrValidation)
@@ -172,10 +169,22 @@ func (s *Service) post(ctx context.Context, actorID, channelID, content string, 
 	if len([]rune(content)) > MaxContentLen {
 		return store.Message{}, nil, fmt.Errorf("%w: сообщение длиннее %d символов", ErrValidation, MaxContentLen)
 	}
+	if len(attachments) > MaxAttachments {
+		return store.Message{}, nil, fmt.Errorf("%w: не больше %d вложений", ErrValidation, MaxAttachments)
+	}
+
+	want := perms.SendMessages
+	if len(attachments) > 0 {
+		want = want.With(perms.AttachFiles)
+	}
+	channel, err := s.authorize(ctx, actorID, channelID, want)
+	if err != nil {
+		return store.Message{}, nil, err
+	}
 
 	// Вложения проверяем до создания сообщения: иначе при битом ключе
 	// в базе останется пустое сообщение, а клиент получит ошибку.
-	prepared, err := s.validateAttachments(ctx, attachments)
+	prepared, err := s.validateAttachments(ctx, channelID, attachments)
 	if err != nil {
 		return store.Message{}, nil, err
 	}
@@ -194,7 +203,17 @@ func (s *Service) post(ctx context.Context, actorID, channelID, content string, 
 		}
 	}
 
-	msg, err := s.store.CreateMessage(ctx, store.CreateMessageParams{
+	// Сообщение и вложения — одна транзакция: иначе при сбое на n-м файле
+	// остаётся сообщение с частью вложений (P-23).
+	txStore, tx, err := s.store.Tx(ctx)
+	if err != nil {
+		return store.Message{}, nil, err
+	}
+	if tx != nil {
+		defer func() { _ = tx.Rollback(context.Background()) }()
+	}
+
+	msg, err := txStore.CreateMessage(ctx, store.CreateMessageParams{
 		ChannelID: channelID,
 		AuthorID:  actorID,
 		Content:   content,
@@ -208,11 +227,17 @@ func (s *Service) post(ctx context.Context, actorID, channelID, content string, 
 	stored := make([]store.Attachment, 0, len(prepared))
 	for _, attachment := range prepared {
 		attachment.MessageID = msg.ID
-		created, err := s.store.CreateAttachment(ctx, attachment)
+		created, err := txStore.CreateAttachment(ctx, attachment)
 		if err != nil {
 			return store.Message{}, nil, err
 		}
 		stored = append(stored, created)
+	}
+
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return store.Message{}, nil, fmt.Errorf("коммит сообщения: %w", err)
+		}
 	}
 
 	s.publish(ctx, channel, Event{
@@ -226,22 +251,47 @@ func (s *Service) post(ctx context.Context, actorID, channelID, content string, 
 
 // validateAttachments проверяет файлы до вставки сообщения и подменяет
 // размер клиента на реальный размер объекта в хранилище.
-func (s *Service) validateAttachments(ctx context.Context, attachments []store.CreateAttachmentParams) ([]store.CreateAttachmentParams, error) {
+func (s *Service) validateAttachments(ctx context.Context, channelID string, attachments []store.CreateAttachmentParams) ([]store.CreateAttachmentParams, error) {
 	if len(attachments) == 0 {
 		return nil, nil
 	}
 	if s.storage == nil {
 		return nil, fmt.Errorf("%w: хранилище файлов не настроено", ErrValidation)
 	}
+	if len(attachments) > MaxAttachments {
+		return nil, fmt.Errorf("%w: не больше %d вложений", ErrValidation, MaxAttachments)
+	}
 
+	prefix := "attachments/" + channelID + "/"
+	seen := make(map[string]struct{}, len(attachments))
 	out := make([]store.CreateAttachmentParams, 0, len(attachments))
 	for _, a := range attachments {
 		a.Filename = strings.TrimSpace(a.Filename)
 		if a.StorageKey == "" {
 			return nil, fmt.Errorf("%w: у вложения нет ключа хранилища", ErrValidation)
 		}
+		if !strings.HasPrefix(a.StorageKey, prefix) {
+			return nil, fmt.Errorf("%w: вложение загружено для другого канала", ErrValidation)
+		}
+		if _, duplicate := seen[a.StorageKey]; duplicate {
+			return nil, fmt.Errorf("%w: вложение повторяется", ErrValidation)
+		}
+		seen[a.StorageKey] = struct{}{}
+
 		if a.Filename == "" || len([]rune(a.Filename)) > MaxFilenameLen {
 			return nil, fmt.Errorf("%w: имя файла — от 1 до %d символов", ErrValidation, MaxFilenameLen)
+		}
+
+		contentType := strings.TrimSpace(a.ContentType)
+		if contentType == "" || len(contentType) > MaxContentTypeLen {
+			return nil, fmt.Errorf("%w: неверный content_type", ErrValidation)
+		}
+		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+		switch mediaType {
+		case "text/html", "application/xhtml+xml", "image/svg+xml",
+			"text/javascript", "application/javascript":
+			// Такие файлы браузер может исполнить с домена S3.
+			return nil, fmt.Errorf("%w: этот тип файла нельзя прикреплять", ErrValidation)
 		}
 
 		size, exists, err := s.storage.Stat(ctx, a.StorageKey)

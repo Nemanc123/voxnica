@@ -401,3 +401,82 @@ func TestUnreadRequiresMembership(t *testing.T) {
 		t.Fatalf("ожидали запрет, получили %v", err)
 	}
 }
+
+type fakeStorage struct{}
+
+func (fakeStorage) PresignedPut(_ context.Context, key string) (string, error) {
+	return "put://" + key, nil
+}
+
+func (fakeStorage) PresignedGet(_ context.Context, key string) (string, error) {
+	return "get://" + key, nil
+}
+
+func (fakeStorage) Stat(_ context.Context, _ string) (int64, bool, error) {
+	return 10, true, nil
+}
+
+func TestPostAttachmentsValidation(t *testing.T) {
+	e := newEnv(t)
+	e.service.WithStorage(fakeStorage{})
+	ctx := context.Background()
+
+	key := "attachments/" + e.channelID + "/file"
+	view, err := e.service.PostWithAttachments(ctx, e.owner, e.channelID, "файл", nil, []store.CreateAttachmentParams{{
+		StorageKey:  key,
+		Filename:    "file.txt",
+		ContentType: "text/plain",
+	}})
+	if err != nil {
+		t.Fatalf("валидное вложение: %v", err)
+	}
+	if len(view.Attachments) != 1 {
+		t.Fatalf("вложений %d, ожидали 1", len(view.Attachments))
+	}
+
+	cases := []struct {
+		name string
+		atts []store.CreateAttachmentParams
+	}{
+		{
+			name: "чужой канал",
+			atts: []store.CreateAttachmentParams{{
+				StorageKey: "attachments/00000000-0000-0000-0000-000000000000/file",
+				Filename:   "x.txt", ContentType: "text/plain",
+			}},
+		},
+		{
+			name: "повтор ключа",
+			atts: []store.CreateAttachmentParams{
+				{StorageKey: key, Filename: "a.txt", ContentType: "text/plain"},
+				{StorageKey: key, Filename: "b.txt", ContentType: "text/plain"},
+			},
+		},
+		{
+			name: "html",
+			atts: []store.CreateAttachmentParams{{
+				StorageKey: key + "html", Filename: "x.html", ContentType: "text/html",
+			}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := e.service.PostWithAttachments(ctx, e.owner, e.channelID, "x", nil, tc.atts); !errors.Is(err, chat.ErrValidation) {
+				t.Fatalf("ожидали ErrValidation, получили %v", err)
+			}
+		})
+	}
+
+	tooMany := make([]store.CreateAttachmentParams, chat.MaxAttachments+1)
+	for i := range tooMany {
+		tooMany[i] = store.CreateAttachmentParams{
+			StorageKey:  "attachments/" + e.channelID + "/" + string(rune('a'+i)),
+			Filename:    "x.txt",
+			ContentType: "text/plain",
+		}
+	}
+	if _, err := e.service.PostWithAttachments(ctx, e.owner, e.channelID, "x", nil, tooMany); !errors.Is(err, chat.ErrValidation) {
+		t.Fatalf("ожидали ErrValidation на лимит, получили %v", err)
+	}
+}

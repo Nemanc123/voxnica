@@ -46,6 +46,7 @@ services:
       DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@stage_postgres:5432/${POSTGRES_DB}?sslmode=disable"
       REDIS_URL: "redis://stage_redis:6379/0"
       JWT_SECRET: "${JWT_SECRET}"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-172.16.0.0/12}"
       STORAGE_ENDPOINT: "${S3_DOMAIN}"
       STORAGE_USE_SSL: "true"
       STORAGE_ACCESS_KEY: "${STORAGE_ACCESS_KEY}"

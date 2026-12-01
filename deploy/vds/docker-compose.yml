@@ -86,6 +86,7 @@ services:
       DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
       REDIS_URL: "redis://redis:6379/0"
       JWT_SECRET: "${JWT_SECRET}"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-172.16.0.0/12}"
       # Presigned-ссылки подписываются публичным именем: клиент ходит в S3
       # через nginx, а API резолвит это имя в host-gateway (см. extra_hosts).
       # Порт не указываем: minio-go возьмёт 443 из STORAGE_USE_SSL.

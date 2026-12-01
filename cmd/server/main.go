@@ -90,7 +90,7 @@ func run() error {
 	}
 
 	authService := auth.NewService(store.NewWithPool(pool), cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
-	authHandlers := api.NewAuthHandlers(authService)
+	authHandlers := api.NewAuthHandlers(authService, cfg.TrustedProxies...)
 
 	guildService := guild.NewService(store.NewWithPool(pool))
 	guildHandlers := api.NewGuildHandlers(guildService)

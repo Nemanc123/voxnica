@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -17,15 +18,60 @@ type AuthHandlers struct {
 	svc             *auth.Service
 	limiter         *rateLimiter
 	passwordLimiter *rateLimiter
+	trusted         []*net.IPNet
 }
 
-func NewAuthHandlers(svc *auth.Service) *AuthHandlers {
+// NewAuthHandlers принимает список доверенных прокси (CIDR или IP).
+// Пустой список — X-Real-IP/X-Forwarded-For игнорируются: доверяем только
+// реальному адресу соединения.
+func NewAuthHandlers(svc *auth.Service, trustedProxies ...string) *AuthHandlers {
 	// 5 попыток входа в минуту на IP — защита от перебора пароля.
 	return &AuthHandlers{
 		svc:             svc,
 		limiter:         newRateLimiter(5, time.Minute),
 		passwordLimiter: newRateLimiter(5, time.Minute),
+		trusted:         parseTrustedProxies(trustedProxies),
 	}
+}
+
+func parseTrustedProxies(values []string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if strings.Contains(value, "/") {
+			_, network, err := net.ParseCIDR(value)
+			if err != nil {
+				slog.Warn("invalid trusted proxy CIDR", "value", value, "err", err)
+				continue
+			}
+			out = append(out, network)
+			continue
+		}
+
+		ip := net.ParseIP(value)
+		if ip == nil {
+			slog.Warn("invalid trusted proxy IP", "value", value)
+			continue
+		}
+		bits := 32
+		if ip.To4() == nil {
+			bits = 128
+		}
+		out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+	}
+	return out
+}
+
+func (h *AuthHandlers) isTrustedProxy(ip net.IP) bool {
+	for _, network := range h.trusted {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 type registerRequest struct {
@@ -100,7 +146,7 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 		DisplayName: req.DisplayName,
 		Password:    req.Password,
 		UserAgent:   r.UserAgent(),
-		IP:          clientIP(r),
+		IP:          h.clientIP(r),
 	})
 	if err != nil {
 		mapAuthError(w, err)
@@ -111,7 +157,7 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
-	if !h.limiter.Allow(clientIP(r)) {
+	if !h.limiter.Allow(h.clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "слишком много попыток входа, попробуйте через минуту")
 		return
@@ -123,7 +169,7 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.svc.Login(r.Context(), req.Login, req.Password, r.UserAgent(), clientIP(r))
+	res, err := h.svc.Login(r.Context(), req.Login, req.Password, r.UserAgent(), h.clientIP(r))
 	if err != nil {
 		mapAuthError(w, err)
 		return
@@ -139,7 +185,7 @@ func (h *AuthHandlers) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.svc.Refresh(r.Context(), req.RefreshToken, r.UserAgent(), clientIP(r))
+	res, err := h.svc.Refresh(r.Context(), req.RefreshToken, r.UserAgent(), h.clientIP(r))
 	if err != nil {
 		mapAuthError(w, err)
 		return
@@ -179,7 +225,7 @@ func (h *AuthHandlers) LogoutAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) ChangePassword(w http.ResponseWriter, r *http.Request) {
-	if !h.passwordLimiter.Allow(clientIP(r)) {
+	if !h.passwordLimiter.Allow(h.clientIP(r)) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "слишком много попыток, попробуйте через минуту")
 		return
@@ -264,14 +310,48 @@ func (h *AuthHandlers) RevokeSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// clientIP берёт адрес после middleware.RealIP: если сервер стоит за прокси,
-// там уже будет X-Forwarded-For, а не адрес балансировщика.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// clientIP возвращает адрес клиента.
+//
+// Заголовкам X-Real-IP/X-Forwarded-For доверяем только если соединение
+// пришло от известного прокси: иначе клиент подделает заголовок и обойдёт
+// лимит входа (P-20). Для nginx X-Real-IP — самый простой и однозначный
+// вариант; X-Forwarded-For разбираем справа, пропуская доверенные прокси.
+func (h *AuthHandlers) clientIP(r *http.Request) string {
+	peer := remoteIP(r.RemoteAddr)
+	if peer == nil {
+		return ""
 	}
-	return host
+	if !h.isTrustedProxy(peer) {
+		return peer.String()
+	}
+
+	if raw := strings.TrimSpace(r.Header.Get("X-Real-IP")); raw != "" {
+		if ip := net.ParseIP(raw); ip != nil {
+			return ip.String()
+		}
+	}
+
+	if raw := r.Header.Get("X-Forwarded-For"); raw != "" {
+		parts := strings.Split(raw, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+			if ip == nil || h.isTrustedProxy(ip) {
+				continue
+			}
+			return ip.String()
+		}
+	}
+
+	return peer.String()
+}
+
+func remoteIP(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	host = strings.Trim(host, "[]")
+	return net.ParseIP(host)
 }
 
 // bearerToken вытаскивает токен из заголовка. Пустая строка — заголовка нет.

@@ -23,6 +23,10 @@ type Config struct {
 
 	RedisURL string
 
+	// TrustedProxies — CIDR/IP прокси, которым доверяем X-Real-IP и
+	// X-Forwarded-For. Пусто — заголовки игнорируются (запрос идёт напрямую).
+	TrustedProxies []string
+
 	StorageEndpoint  string
 	StorageAccessKey string
 	StorageSecretKey string
@@ -44,6 +48,8 @@ func Load() Config {
 		AccessTTL:   parseDuration("ACCESS_TTL", 15*time.Minute),
 		RefreshTTL:  parseDuration("REFRESH_TTL", 720*time.Hour), // 30 дней
 		RedisURL:    env("REDIS_URL", "redis://localhost:6379/0"),
+
+		TrustedProxies: envList("TRUSTED_PROXY_CIDRS"),
 
 		StorageEndpoint:  env("STORAGE_ENDPOINT", "localhost:8333"),
 		StorageAccessKey: env("STORAGE_ACCESS_KEY", "dcstorage"),
@@ -77,6 +83,22 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envList читает список через запятую; пустые элементы отбрасываются.
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		if value := strings.TrimSpace(item); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 func envBool(key string, fallback bool) bool {

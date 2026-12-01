@@ -69,6 +69,7 @@ class VoiceController extends ChangeNotifier {
   /// и возвращаем выбранное в настройках устройство.
   StreamSubscription<List<MediaDevice>>? _deviceSub;
   Timer? _deviceTimer;
+  bool _handlingDuplicateIdentity = false;
 
   /// Уровень своего микрофона 0..1 — для индикатора «вас слышно».
   double _micLevel = 0;
@@ -300,6 +301,12 @@ class VoiceController extends ChangeNotifier {
         })
         ..on<RoomReconnectedEvent>((_) {
           AppLog.info('room reconnected');
+        })
+        ..on<RoomDisconnectedEvent>((event) {
+          AppLog.info('room disconnected reason=${event.reason}');
+          if (event.reason == DisconnectReason.duplicateIdentity) {
+            unawaited(_onDuplicateIdentity());
+          }
         })
         ..on<ParticipantConnectedEvent>((event) {
           AppLog.info(
@@ -1025,6 +1032,24 @@ class VoiceController extends ChangeNotifier {
       await api.voiceState(id, selfMute: !_micEnabled, selfDeaf: _deafened);
     } catch (_) {
       // Состояние — не критично для самого разговора.
+    }
+  }
+
+  /// Второе устройство того же аккаунта вошло в комнату — LiveKit выкинул
+  /// это. Не пытаемся переподключиться и не оставляем «призрак» в звонке.
+  Future<void> _onDuplicateIdentity() async {
+    if (_handlingDuplicateIdentity) return;
+    _handlingDuplicateIdentity = true;
+    AppLog.info('duplicate identity: leaving this device');
+
+    // Даём обработчику события завершиться, прежде чем dispose комнаты.
+    await Future<void>.delayed(Duration.zero);
+    try {
+      await leave();
+    } finally {
+      _error = 'Вы вошли в канал с другого устройства';
+      _handlingDuplicateIdentity = false;
+      notifyListeners();
     }
   }
 

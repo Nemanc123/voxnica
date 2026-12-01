@@ -230,12 +230,22 @@ func (s *Service) Accept(ctx context.Context, actor, from string) error {
 	return nil
 }
 
-// Remove удаляет любую связь пары: дружбу, заявку или отказ.
+// Remove удаляет дружбу, заявку или отказ.
 //
-// Повторный вызов не ошибка — удалять уже нечего.
+// Блокировку этот метод не снимает: иначе заблокированный мог бы удалить
+// чужую строку `blocked` и снова писать/звонить. Для снятия блокировки
+// есть SetBlocked(false). Повторный вызов не ошибка — удалять уже нечего.
 func (s *Service) Remove(ctx context.Context, actor, other string) error {
 	if other == "" || actor == other {
 		return fmt.Errorf("%w: неверная пара пользователей", ErrValidation)
+	}
+
+	blocked, err := s.store.BlockedEither(ctx, actor, other)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return ErrBlocked
 	}
 
 	rel, err := s.store.RelationType(ctx, actor, other)

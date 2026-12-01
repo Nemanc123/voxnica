@@ -167,11 +167,14 @@ func (s *Store) AcceptFriend(ctx context.Context, actor, from string) (bool, err
 }
 
 // DeleteRelationshipPair удаляет обе строки пары: дружбу, заявку или отказ.
+// Блокировки не удаляются: снимать их может только владелец строки через
+// UnblockUser, иначе заблокированный снимал бы чужую защиту.
 func (s *Store) DeleteRelationshipPair(ctx context.Context, a, b string) error {
 	const query = `
 		DELETE FROM relationships
 		 WHERE user_id IN ($1::uuid, $2::uuid)
-		   AND target_id IN ($1::uuid, $2::uuid)`
+		   AND target_id IN ($1::uuid, $2::uuid)
+		   AND type IN ('friend', 'pending_out', 'pending_in')`
 
 	if _, err := s.db.Exec(ctx, query, a, b); err != nil {
 		return fmt.Errorf("удаление связи: %w", err)
@@ -179,8 +182,10 @@ func (s *Store) DeleteRelationshipPair(ctx context.Context, a, b string) error {
 	return nil
 }
 
-// BlockUser ставит блокировку from → to и убирает обратную строку.
+// BlockUser ставит блокировку from → to и убирает обратную не-блокировку.
 //
+// Обратную `blocked` не трогаем: если to уже заблокировал from, блокировка
+// должна остаться, иначе from снимет её через block(false) на своей строке.
 // Возвращает тип связи, который был до блокировки ("" если связи не было),
 // и запоминает его в blocked_prev — чтобы снятие блокировки могло вернуть
 // дружбу (решение пользователя 20.11.2026).
@@ -193,6 +198,7 @@ func (s *Store) BlockUser(ctx context.Context, from, to string) (string, error) 
 		WITH removed AS (
 			DELETE FROM relationships
 			 WHERE user_id = $2::uuid AND target_id = $1::uuid
+			   AND type IN ('friend', 'pending_out', 'pending_in')
 			RETURNING 1
 		), previous AS (
 			SELECT type, blocked_prev FROM relationships

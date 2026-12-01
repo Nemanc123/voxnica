@@ -243,6 +243,57 @@ func TestBlockPreventsRequestAndDM(t *testing.T) {
 	}
 }
 
+func TestBlockedUserCannotRemoveBlock(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	if err := e.service.SetBlocked(ctx, e.alice, e.bob, true); err != nil {
+		t.Fatalf("блокировка: %v", err)
+	}
+
+	// Заблокированный не должен снимать чужую строку через DELETE.
+	if err := e.service.Remove(ctx, e.bob, e.alice); !errors.Is(err, social.ErrBlocked) {
+		t.Fatalf("ожидали ErrBlocked, получили %v", err)
+	}
+
+	blocked, err := e.store.BlockedEither(ctx, e.alice, e.bob)
+	if err != nil {
+		t.Fatalf("blocked: %v", err)
+	}
+	if !blocked {
+		t.Fatal("блокировка alice пропала после Remove от bob")
+	}
+}
+
+func TestReverseBlockDoesNotEraseOriginalBlock(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	if err := e.service.SetBlocked(ctx, e.alice, e.bob, true); err != nil {
+		t.Fatalf("блокировка alice: %v", err)
+	}
+	if err := e.service.SetBlocked(ctx, e.bob, e.alice, true); err != nil {
+		t.Fatalf("блокировка bob: %v", err)
+	}
+
+	// Bob снимает свою блокировку — блокировка Alice должна остаться.
+	if err := e.service.SetBlocked(ctx, e.bob, e.alice, false); err != nil {
+		t.Fatalf("снятие блокировки bob: %v", err)
+	}
+	blocked, err := e.store.BlockedEither(ctx, e.alice, e.bob)
+	if err != nil {
+		t.Fatalf("blocked: %v", err)
+	}
+	if !blocked {
+		t.Fatal("блокировка alice потерялась после reverse block/unblock")
+	}
+
+	// И удалить её через DELETE по-прежнему нельзя.
+	if err := e.service.Remove(ctx, e.bob, e.alice); !errors.Is(err, social.ErrBlocked) {
+		t.Fatalf("ожидали ErrBlocked, получили %v", err)
+	}
+}
+
 // Решение пользователя 20.11.2026: снятие блокировки возвращает дружбу.
 func TestUnblockRestoresFriendship(t *testing.T) {
 	e := newEnv(t)

@@ -71,6 +71,12 @@ class VoiceController extends ChangeNotifier {
   Timer? _deviceTimer;
   bool _handlingDuplicateIdentity = false;
 
+  /// Страховка от P-71: после полного reconnect LiveKit 2.13.2 иногда
+  /// оставляет микрофон неопубликованным. Раз в 5 секунд проверяем
+  /// публикацию и пересоздаём её, если трек потерян.
+  Timer? _micWatchdog;
+  bool _micBusy = false;
+
   /// Уровень своего микрофона 0..1 — для индикатора «вас слышно».
   double _micLevel = 0;
 
@@ -292,6 +298,7 @@ class VoiceController extends ChangeNotifier {
       AppLog.info('voice joined channel=$channelId');
       _room = room;
       _startDeviceMonitor();
+      _startMicWatchdog();
       _startSystemAudioMonitor();
       _canVideo = info.canVideo;
       _canScreenShare = info.canScreenShare;
@@ -301,6 +308,7 @@ class VoiceController extends ChangeNotifier {
         })
         ..on<RoomReconnectedEvent>((_) {
           AppLog.info('room reconnected');
+          unawaited(_scheduleMicCheck());
         })
         ..on<RoomDisconnectedEvent>((event) {
           AppLog.info('room disconnected reason=${event.reason}');
@@ -317,6 +325,7 @@ class VoiceController extends ChangeNotifier {
           AppLog.info(
             'participant disconnected identity=${event.participant.identity}',
           );
+          unawaited(_scheduleMicCheck());
         })
         ..on<LocalTrackPublishedEvent>((event) {
           AppLog.info(
@@ -725,8 +734,9 @@ class VoiceController extends ChangeNotifier {
   Future<void> _restartMicrophone() async {
     final room = _room;
     final participant = room?.localParticipant;
-    if (participant == null || !_micEnabled) return;
+    if (participant == null || !_micEnabled || _micBusy) return;
 
+    _micBusy = true;
     try {
       // mute теперь не останавливает трек (stopAudioCaptureOnMute: false),
       // поэтому setMicrophoneEnabled(false) не пересоздаст захват с новыми
@@ -744,6 +754,61 @@ class VoiceController extends ChangeNotifier {
       _error = null;
     } catch (e) {
       _error = 'Не удалось применить настройки микрофона: $e';
+    } finally {
+      _micBusy = false;
+    }
+  }
+
+  void _startMicWatchdog() {
+    _micWatchdog?.cancel();
+    _micWatchdog = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(_ensureMicrophonePublished());
+    });
+  }
+
+  void _stopMicWatchdog() {
+    _micWatchdog?.cancel();
+    _micWatchdog = null;
+  }
+
+  Future<void> _scheduleMicCheck() async {
+    // Даём LiveKit завершить reconnect/rePublishAllTracks.
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _ensureMicrophonePublished();
+  }
+
+  /// После полного reconnect LiveKit 2.13.2 может оставить микрофон
+  /// неопубликованным (`addTransceiver(): track is null`). Если пользователь
+  /// не выключал микрофон, публикуем его заново.
+  Future<void> _ensureMicrophonePublished() async {
+    final room = _room;
+    final participant = room?.localParticipant;
+    if (participant == null || !_micEnabled || _micBusy) return;
+
+    final publication = participant.getTrackPublicationBySource(
+      TrackSource.microphone,
+    );
+    final track = publication?.track;
+    final broken = publication == null || track == null || !track.isActive;
+    if (!broken) return;
+
+    _micBusy = true;
+    try {
+      AppLog.info(
+        'mic watchdog: republish publication=${publication?.sid ?? 'none'}',
+      );
+      if (publication != null) {
+        await participant.removePublishedTrack(publication.sid, notify: false);
+      }
+      await participant.setMicrophoneEnabled(
+        true,
+        audioCaptureOptions: _captureOptions,
+      );
+      AppLog.info('mic watchdog: republished');
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'mic watchdog');
+    } finally {
+      _micBusy = false;
     }
   }
 
@@ -763,10 +828,11 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> toggleMicrophone() async {
     final room = _room;
-    if (room == null) return;
+    if (room == null || _micBusy) return;
 
     final next = !_micEnabled;
     AppLog.info('mic toggle requested next=$next');
+    _micBusy = true;
     try {
       await room.localParticipant?.setMicrophoneEnabled(
         next,
@@ -776,14 +842,14 @@ class VoiceController extends ChangeNotifier {
       _error = null;
       AppLog.info('mic toggle ok enabled=$_micEnabled');
 
-      // Включение микрофона автоматически снимает глушение.
-      if (next && _deafened) {
-        _deafened = false;
-        await _applyRemoteAudioState();
-      }
+      // Включение микрофона не снимает «Оглушить»: иначе телефон с
+      // выключенным микрофоном и включённым звуком начинает играть
+      // собеседника в динамик, микрофон ловит его и получается эхо.
     } catch (e, st) {
       AppLog.error(e, st, context: 'mic toggle next=$next');
       _error = 'Микрофон недоступен: $e';
+    } finally {
+      _micBusy = false;
     }
 
     await _pushState();
@@ -1056,6 +1122,7 @@ class VoiceController extends ChangeNotifier {
   Future<void> leave() async {
     AppLog.info('voice leave');
     _stopDeviceMonitor();
+    _stopMicWatchdog();
     _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;
@@ -1091,6 +1158,7 @@ class VoiceController extends ChangeNotifier {
   @override
   void dispose() {
     _stopDeviceMonitor();
+    _stopMicWatchdog();
     _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;

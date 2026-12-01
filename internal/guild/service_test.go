@@ -173,6 +173,21 @@ func TestMemberGetsEveryonePermissions(t *testing.T) {
 	}
 }
 
+func TestPermissionsRejectsNonMember(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	detail, err := e.service.CreateGuild(ctx, e.owner, "Закрытый сервер")
+	if err != nil {
+		t.Fatalf("создание: %v", err)
+	}
+
+	outsider := makeUser(t, ctx, e.store)
+	if _, err := e.service.Permissions(ctx, detail.Guild.ID, outsider, ""); !errors.Is(err, guild.ErrForbidden) {
+		t.Fatalf("незнакомец получил права: %v", err)
+	}
+}
+
 func TestOverwriteDeniesMessages(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

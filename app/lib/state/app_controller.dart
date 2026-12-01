@@ -59,6 +59,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<GatewayEvent>? _eventSub;
   StreamSubscription<GatewayStatus>? _statusSub;
   GatewayStatus _gatewayStatus = GatewayStatus.disconnected;
+  int _gatewayEpoch = 0;
 
   AppStage get stage => _stage;
   User? get user => _user;
@@ -258,6 +259,7 @@ class AppController extends ChangeNotifier {
     required bool allDevices,
     bool notifyServer = true,
   }) async {
+    _gatewayEpoch++;
     final gateway = _gateway;
     _gateway = null;
     await _eventSub?.cancel();
@@ -841,9 +843,11 @@ class AppController extends ChangeNotifier {
     try {
       final detail = await api.createGuild(trimmed);
       _guilds = await api.listGuilds();
+      _dmHome = false;
       _guild = detail.guild;
       _channels = detail.channels;
       _members = await _loadMembers(detail.guild.id);
+      unawaited(_restartGateway());
 
       final first =
           _firstOrNull(_channels.where((c) => c.isText)) ??
@@ -913,6 +917,7 @@ class AppController extends ChangeNotifier {
           joined ?? _firstOrNull(_guilds.where((g) => g.id == guildId));
 
       if (target != null) await selectGuild(target);
+      unawaited(_restartGateway());
       return true;
     } catch (e) {
       _error = _describe(e);
@@ -1071,6 +1076,24 @@ class AppController extends ChangeNotifier {
   void clearError() {
     _error = null;
     notifyListeners();
+  }
+
+  /// Переподключить шлюз после вступления в сервер: READY фиксирует список
+  /// гильдий, и без reconnect новые события не приходят.
+  Future<void> _restartGateway() async {
+    if (_stage != AppStage.ready) return;
+
+    final epoch = ++_gatewayEpoch;
+    final old = _gateway;
+    _gateway = null;
+    await _eventSub?.cancel();
+    _eventSub = null;
+    await _statusSub?.cancel();
+    _statusSub = null;
+    await old?.dispose();
+
+    if (epoch != _gatewayEpoch || _stage != AppStage.ready) return;
+    _startGateway();
   }
 
   void _startGateway() {

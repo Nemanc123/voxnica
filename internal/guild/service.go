@@ -169,6 +169,16 @@ func (s *Service) DetailFor(ctx context.Context, userID, guildID string) (Detail
 //
 // channelID == "" — права на уровне сервера (без переопределений канала).
 func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID string) (perms.Permission, error) {
+	member, err := s.store.MemberExists(ctx, guildID, userID)
+	if err != nil {
+		return 0, err
+	}
+	if !member {
+		// Без членства @everyone-права не выдаются: иначе исключённый
+		// продолжит получать события через gateway-фильтр.
+		return 0, ErrForbidden
+	}
+
 	g, err := s.store.GuildByID(ctx, guildID)
 	if err != nil {
 		return 0, err

@@ -665,6 +665,12 @@ class VoiceController extends ChangeNotifier {
       // в момент getMediaProjection().
       if (android && next) {
         await _screenShareChannel.invokeMethod<void>('start');
+        final granted = await _screenShareChannel.invokeMethod<bool>(
+          'requestPermission',
+        );
+        if (granted != true) {
+          throw StateError('Разрешение на демонстрацию экрана не выдано');
+        }
       }
 
       final options = sourceId == null || sourceId.isEmpty

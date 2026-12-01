@@ -6,6 +6,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import com.cloudwebrtc.webrtc.FlutterWebRTCPlugin
+import com.cloudwebrtc.webrtc.GetUserMediaImpl
+import com.cloudwebrtc.webrtc.MethodCallHandlerImpl
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -88,6 +91,7 @@ class MainActivity : FlutterActivity() {
                             result.error("screen_share", t.message, null)
                         }
                     }
+                    "requestPermission" -> requestProjectionPermission(result)
                     else -> result.notImplemented()
                 }
             }
@@ -102,6 +106,57 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * Достаёт GetUserMediaImpl из flutter_webrtc и заранее запрашивает
+     * MediaProjection. Плагин сохраняет projection data, поэтому следующий
+     * setScreenShareEnabled не показывает второе разрешение, а сразу
+     * использует уже выданное. FGS с mediaProjection поднимается здесь же,
+     * до getMediaProjection().
+     */
+    private fun requestProjectionPermission(dartResult: MethodChannel.Result) {
+        try {
+            val plugin = FlutterWebRTCPlugin.sharedSingleton
+                ?: throw IllegalStateException("flutter_webrtc plugin is not initialized")
+            val handlerField =
+                FlutterWebRTCPlugin::class.java.getDeclaredField("methodCallHandler")
+            handlerField.isAccessible = true
+            val handler = handlerField.get(plugin) as MethodCallHandlerImpl
+            val gumField =
+                MethodCallHandlerImpl::class.java.getDeclaredField("getUserMediaImpl")
+            gumField.isAccessible = true
+            val gum = gumField.get(handler) as GetUserMediaImpl
+
+            gum.requestCapturePermission(
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        val granted = result == true
+                        if (granted) {
+                            val promoted = ScreenShareService.promote(this@MainActivity)
+                            appendLog("screen share pre-grant promoted=$promoted")
+                            dartResult.success(promoted)
+                        } else {
+                            appendLog("screen share pre-grant denied")
+                            dartResult.success(false)
+                        }
+                    }
+
+                    override fun error(code: String, message: String?, details: Any?) {
+                        appendLog("screen share pre-grant error=$code $message")
+                        dartResult.error(code, message, details)
+                    }
+
+                    override fun notImplemented() {
+                        dartResult.notImplemented()
+                    }
+                },
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "screen share pre-grant failed", t)
+            appendLog("screen share pre-grant failed: ${t.message}")
+            dartResult.error("screen_share", t.message, null)
+        }
     }
 
     private fun audioState(): Map<String, Any> {

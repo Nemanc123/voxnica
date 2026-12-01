@@ -539,6 +539,10 @@ func (s *Service) CreateInvite(ctx context.Context, actorID, guildID, channelID 
 		return "", err
 	}
 
+	if maxUses != nil && *maxUses <= 0 {
+		return "", fmt.Errorf("%w: max_uses должен быть больше нуля", ErrValidation)
+	}
+
 	// Приглашение всегда привязано к каналу: в схеме invites.channel_id
 	// NOT NULL. Пустой id раньше доходил до приведения ::uuid и давал 500
 	// вместо понятной ошибки.
@@ -571,21 +575,5 @@ func (s *Service) CreateInvite(ctx context.Context, actorID, guildID, channelID 
 
 // JoinByInvite добавляет пользователя на сервер по коду.
 func (s *Service) JoinByInvite(ctx context.Context, userID, code string) (string, error) {
-	invite, err := s.store.InviteByCode(ctx, code)
-	if err != nil {
-		return "", err
-	}
-
-	if invite.MaxUses != nil && invite.Uses >= *invite.MaxUses {
-		return "", store.ErrInviteExhausted
-	}
-
-	if err := s.store.AddMember(ctx, invite.GuildID, userID); err != nil {
-		return "", err
-	}
-	if err := s.store.IncrementInviteUses(ctx, code); err != nil {
-		return "", err
-	}
-
-	return invite.GuildID, nil
+	return s.store.JoinByInvite(ctx, code, userID)
 }

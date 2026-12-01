@@ -416,6 +416,29 @@ func (fakeStorage) Stat(_ context.Context, _ string) (int64, bool, error) {
 	return 10, true, nil
 }
 
+func TestHistoryAfterReturnsForward(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	first, err := e.service.Post(ctx, e.owner, e.channelID, "первое", nil)
+	if err != nil {
+		t.Fatalf("первое: %v", err)
+	}
+	for _, text := range []string{"второе", "третье"} {
+		if _, err := e.service.Post(ctx, e.owner, e.channelID, text, nil); err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+	}
+
+	after, err := e.service.HistoryAfter(ctx, e.owner, e.channelID, first.Seq, 50)
+	if err != nil {
+		t.Fatalf("догон: %v", err)
+	}
+	if len(after) != 2 || after[0].Content != "второе" || after[1].Content != "третье" {
+		t.Fatalf("неверный догон: %+v", after)
+	}
+}
+
 func TestSlowmodeBlocksSecondMessage(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

@@ -371,6 +371,42 @@ func (s *Service) History(ctx context.Context, actorID, channelID string, before
 	return views, nil
 }
 
+// HistoryAfter — догон ленты после seq. Нужен клиенту после RESUME/op9.
+func (s *Service) HistoryAfter(ctx context.Context, actorID, channelID string, after int64, limit int32) ([]MessageView, error) {
+	if _, err := s.authorize(ctx, actorID, channelID, perms.ViewChannel); err != nil {
+		return nil, err
+	}
+	if after < 0 {
+		after = 0
+	}
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	if limit > MaxLimit {
+		limit = MaxLimit
+	}
+
+	msgs, err := s.store.MessagesAfter(ctx, channelID, after, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		ids = append(ids, m.ID)
+	}
+	attachments, err := s.store.AttachmentsForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	views := make([]MessageView, 0, len(msgs))
+	for _, m := range msgs {
+		views = append(views, toViewWithAttachments(m, attachments[m.ID]))
+	}
+	return views, nil
+}
+
 func (s *Service) Edit(ctx context.Context, actorID, messageID, content string) (store.Message, error) {
 	content = strings.TrimSpace(content)
 	if content == "" {

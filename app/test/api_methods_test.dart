@@ -240,8 +240,7 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        if (path == '/api/v1/dms/g1/recipients' &&
-            request.method == 'POST') {
+        if (path == '/api/v1/dms/g1/recipients' && request.method == 'POST') {
           return http.Response(
             '{"id":"g1","type":"group_dm","recipients":[]}',
             200,
@@ -275,5 +274,21 @@ void main() {
 
     expect(requests[3].method, 'DELETE');
     expect(requests[3].url.path, '/api/v1/dms/g1/recipients/u3');
+  });
+  test('догон ленты использует after, не before', () async {
+    http.Request? captured;
+
+    final api = await buildClient(
+      handler: (request) async {
+        captured = request;
+        return http.Response('{"messages":[]}', 200);
+      },
+    );
+
+    await api.messages('c1', after: 42);
+
+    expect(captured!.url.path, '/api/v1/channels/c1/messages');
+    expect(captured!.url.queryParameters['after'], '42');
+    expect(captured!.url.queryParameters.containsKey('before'), isFalse);
   });
 }

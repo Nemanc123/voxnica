@@ -328,12 +328,19 @@ class ApiClient {
   Future<List<Message>> messages(
     String channelId, {
     int before = 0,
+    int? after,
     int limit = 50,
   }) async {
+    final query = <String, String>{'limit': '$limit'};
+    if (after != null) {
+      query['after'] = '$after';
+    } else {
+      query['before'] = '$before';
+    }
     final json = await _request(
       'GET',
       '/channels/$channelId/messages',
-      query: {'before': '$before', 'limit': '$limit'},
+      query: query,
     );
     final raw = json?['messages'] as List<dynamic>? ?? [];
     return raw.cast<Map<String, dynamic>>().map(Message.fromJson).toList();

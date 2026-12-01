@@ -133,6 +133,8 @@ func (h *MessageHandlers) List(w http.ResponseWriter, r *http.Request) {
 	channelID := chi.URLParam(r, "channelID")
 
 	var before int64
+	var after int64
+	var hasAfter bool
 	if raw := r.URL.Query().Get("before"); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 0 {
@@ -140,6 +142,19 @@ func (h *MessageHandlers) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		before = parsed
+	}
+	if raw := r.URL.Query().Get("after"); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			writeError(w, http.StatusBadRequest, "validation_error", "after должен быть неотрицательным числом")
+			return
+		}
+		after = parsed
+		hasAfter = true
+	}
+	if hasAfter && r.URL.Query().Get("before") != "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "before и after нельзя использовать вместе")
+		return
 	}
 
 	var limit int32
@@ -152,7 +167,13 @@ func (h *MessageHandlers) List(w http.ResponseWriter, r *http.Request) {
 		limit = int32(parsed)
 	}
 
-	msgs, err := h.svc.History(r.Context(), userID, channelID, before, limit)
+	var msgs []chat.MessageView
+	var err error
+	if hasAfter {
+		msgs, err = h.svc.HistoryAfter(r.Context(), userID, channelID, after, limit)
+	} else {
+		msgs, err = h.svc.History(r.Context(), userID, channelID, before, limit)
+	}
 	if err != nil {
 		mapChatError(w, err)
 		return

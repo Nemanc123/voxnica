@@ -39,17 +39,12 @@ type DMChannel struct {
 // гонка двух создателей не ломает данные.
 func (s *Store) CreateDM(ctx context.Context, key string, userIDs []string) (DMChannel, error) {
 	const query = `
-		WITH inserted AS (
+		WITH chosen AS (
 			INSERT INTO channels (guild_id, type, dm_key)
 			VALUES (NULL, 'dm', $1)
-			ON CONFLICT (dm_key) WHERE dm_key IS NOT NULL DO NOTHING
+			ON CONFLICT (dm_key) WHERE dm_key IS NOT NULL
+			DO UPDATE SET dm_key = EXCLUDED.dm_key
 			RETURNING id, type, created_at
-		), chosen AS (
-			SELECT id, type, created_at FROM inserted
-			UNION ALL
-			SELECT id, type, created_at FROM channels
-			 WHERE dm_key = $1 AND deleted_at IS NULL
-			LIMIT 1
 		), rec AS (
 			INSERT INTO channel_recipients (channel_id, user_id)
 			SELECT chosen.id, u FROM chosen, unnest($2::uuid[]) AS u

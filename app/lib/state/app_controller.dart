@@ -714,6 +714,35 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Догоняет ленту после RESUME/op9 по seq, не перечитывая всю историю.
+  Future<void> _catchUpMessages() async {
+    final channel = _channel;
+    if (channel == null || !channel.isText || _messages.isEmpty) return;
+
+    var after = _messages.last.seq;
+    try {
+      for (var page = 0; page < 5; page++) {
+        final batch = await api.messages(channel.id, after: after);
+        if (_channel?.id != channel.id) return;
+        if (batch.isEmpty) return;
+
+        final known = _messages.map((m) => m.id).toSet();
+        final added = batch.where((m) => !known.contains(m.id)).toList();
+        if (added.isNotEmpty) {
+          _messages = [..._messages, ...added];
+          _sortMessages();
+          _markRead();
+          notifyListeners();
+        }
+
+        after = batch.last.seq;
+        if (batch.length < 50) return;
+      }
+    } catch (_) {
+      // Лента догонится при следующем reconnect/открытии канала.
+    }
+  }
+
   Future<void> loadOlder() => _loadMessages(reset: false);
 
   Future<void> sendMessage(String text) async {
@@ -1054,8 +1083,10 @@ class AppController extends ChangeNotifier {
       notifyListeners();
 
       // После переподключения события могли потеряться: обновляем
-      // присутствие и занятость голосовых каналов.
+      // присутствие, занятость голосовых каналов, ленту и список DM.
       if (status == GatewayStatus.connected) {
+        unawaited(_catchUpMessages());
+        unawaited(_loadDms());
         final guild = _guild;
         if (guild != null) {
           unawaited(_loadPresence(guild.id));

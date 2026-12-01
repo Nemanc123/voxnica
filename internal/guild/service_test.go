@@ -429,3 +429,45 @@ func TestJoinByInvite(t *testing.T) {
 		t.Fatalf("ожидали «приглашение не найдено», получили %v", err)
 	}
 }
+
+func TestJoinByInviteDoesNotConsumeForExistingMember(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	detail, err := e.service.CreateGuild(ctx, e.owner, "Повторный вход")
+	if err != nil {
+		t.Fatalf("создание: %v", err)
+	}
+	var textChannel string
+	for _, ch := range detail.Channels {
+		if ch.Type == "text" {
+			textChannel = ch.ID
+		}
+	}
+	code, err := e.service.CreateInvite(ctx, e.owner, detail.Guild.ID, textChannel, nil)
+	if err != nil {
+		t.Fatalf("приглашение: %v", err)
+	}
+
+	if _, err := e.service.JoinByInvite(ctx, e.member, code); err != nil {
+		t.Fatalf("первый вход: %v", err)
+	}
+	first, err := e.store.InviteByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if first.Uses != 1 {
+		t.Fatalf("после первого входа uses=%d, ожидали 1", first.Uses)
+	}
+
+	if _, err := e.service.JoinByInvite(ctx, e.member, code); err != nil {
+		t.Fatalf("повторный вход: %v", err)
+	}
+	second, err := e.store.InviteByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	if second.Uses != 1 {
+		t.Fatalf("повторный вход сжёг use: uses=%d, ожидали 1", second.Uses)
+	}
+}

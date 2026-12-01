@@ -125,15 +125,23 @@ func (s *Store) GuildsForUser(ctx context.Context, userID string) ([]Guild, erro
 }
 
 func (s *Store) AddMember(ctx context.Context, guildID, userID string) error {
+	_, err := s.AddMemberReturning(ctx, guildID, userID)
+	return err
+}
+
+// AddMemberReturning сообщает, был ли участник реально добавлен.
+// Нужен приглашениям: use нельзя тратить на уже состоящего участника.
+func (s *Store) AddMemberReturning(ctx context.Context, guildID, userID string) (bool, error) {
 	const query = `
 		INSERT INTO guild_members (guild_id, user_id)
 		VALUES ($1::uuid, $2::uuid)
 		ON CONFLICT DO NOTHING`
 
-	if _, err := s.db.Exec(ctx, query, guildID, userID); err != nil {
-		return fmt.Errorf("добавление участника: %w", err)
+	tag, err := s.db.Exec(ctx, query, guildID, userID)
+	if err != nil {
+		return false, fmt.Errorf("добавление участника: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }
 
 func (s *Store) MemberExists(ctx context.Context, guildID, userID string) (bool, error) {
@@ -410,4 +418,66 @@ func (s *Store) IncrementInviteUses(ctx context.Context, code string) error {
 		return fmt.Errorf("счётчик приглашения: %w", err)
 	}
 	return nil
+}
+
+// ConsumeInviteUse атомарно увеличивает uses, если лимит ещё не исчерпан.
+func (s *Store) ConsumeInviteUse(ctx context.Context, code string) (bool, error) {
+	const query = `
+		UPDATE invites
+		   SET uses = uses + 1
+		 WHERE code = $1
+		   AND (max_uses IS NULL OR uses < max_uses)`
+	tag, err := s.db.Exec(ctx, query, code)
+	if err != nil {
+		return false, fmt.Errorf("использование приглашения: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// JoinByInvite добавляет участника и тратит use только за реальное
+// добавление. Уже состоящий участник не сжигает приглашение; лимит
+// проверяется атомарно в ConsumeInviteUse.
+func (s *Store) JoinByInvite(ctx context.Context, code, userID string) (string, error) {
+	txStore, tx, err := s.Tx(ctx)
+	if err != nil {
+		return "", err
+	}
+	if tx != nil {
+		defer func() { _ = tx.Rollback(context.Background()) }()
+	}
+
+	invite, err := txStore.InviteByCode(ctx, code)
+	if err != nil {
+		return "", err
+	}
+	if invite.ExpiresAt != nil && time.Now().After(*invite.ExpiresAt) {
+		return "", ErrInviteNotFound
+	}
+
+	member, err := txStore.MemberExists(ctx, invite.GuildID, userID)
+	if err != nil {
+		return "", err
+	}
+	if !member {
+		added, err := txStore.AddMemberReturning(ctx, invite.GuildID, userID)
+		if err != nil {
+			return "", err
+		}
+		if added {
+			ok, err := txStore.ConsumeInviteUse(ctx, code)
+			if err != nil {
+				return "", err
+			}
+			if !ok {
+				return "", ErrInviteExhausted
+			}
+		}
+	}
+
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return "", fmt.Errorf("коммит приглашения: %w", err)
+		}
+	}
+	return invite.GuildID, nil
 }

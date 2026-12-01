@@ -89,6 +89,35 @@ func (s *Store) MessagesBefore(ctx context.Context, channelID string, before int
 
 // LastMessageAt — время последнего неудалённого сообщения автора в канале.
 // Нужно для slowmode.
+// MessagesAfter отдаёт ленту вперёд от seq — для догона после RESUME.
+// Сортировка по seq ASC: клиент получает пропущенные сообщения по порядку.
+func (s *Store) MessagesAfter(ctx context.Context, channelID string, after int64, limit int32) ([]Message, error) {
+	const query = `
+		SELECT ` + messageColumns + `
+		  FROM messages
+		 WHERE channel_id = $1::uuid
+		   AND deleted_at IS NULL
+		   AND seq > $2::bigint
+		 ORDER BY seq ASC
+		 LIMIT $3`
+
+	rows, err := s.db.Query(ctx, query, channelID, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("догон сообщений: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, fmt.Errorf("чтение догона: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) LastMessageAt(ctx context.Context, channelID, authorID string) (time.Time, bool, error) {
 	const query = `
 		SELECT created_at

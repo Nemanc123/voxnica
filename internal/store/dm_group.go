@@ -76,43 +76,63 @@ func (s *Store) CreateGroup(ctx context.Context, name *string, userIDs []string)
 func (s *Store) AddChannelRecipient(
 	ctx context.Context, channelID, userID string, limit int,
 ) (added bool, count int, found bool, err error) {
-	const query = `
-		WITH locked AS (
-			SELECT id FROM channels
-			 WHERE id = $1::uuid AND type = 'group_dm' AND deleted_at IS NULL
-			 FOR UPDATE
-		), current AS (
-			SELECT count(*) AS n
-			  FROM channel_recipients
-			 WHERE channel_id = $1::uuid
-			   AND EXISTS (SELECT 1 FROM locked)
-		), ins AS (
-			INSERT INTO channel_recipients (channel_id, user_id)
-			SELECT $1::uuid, $2::uuid
-			 WHERE (SELECT n FROM current) < $3
-			ON CONFLICT DO NOTHING
-			RETURNING 1
-		), mark AS (
-			-- Новый участник не должен видеть всю историю группы как
-			-- непрочитанную: отмечаем всё существующее прочитанным.
-			INSERT INTO read_states (user_id, channel_id, last_read_seq)
-			SELECT $2::uuid, $1::uuid,
-			       coalesce((SELECT max(seq) FROM messages
-			                  WHERE channel_id = $1::uuid
-			                    AND deleted_at IS NULL), 0)
-			 WHERE EXISTS (SELECT 1 FROM ins)
-			ON CONFLICT (user_id, channel_id) DO NOTHING
-			RETURNING 1
-		)
-		SELECT EXISTS(SELECT 1 FROM ins),
-		       coalesce((SELECT n FROM current), 0),
-		       EXISTS(SELECT 1 FROM locked)`
-
-	if err := s.db.QueryRow(ctx, query, channelID, userID, limit).
-		Scan(&added, &count, &found); err != nil {
-		return false, 0, false, fmt.Errorf("добавление участника группы: %w", err)
+	txStore, tx, err := s.Tx(ctx)
+	if err != nil {
+		return false, 0, false, err
 	}
-	return added, count, found, nil
+	if tx != nil {
+		defer func() { _ = tx.Rollback(context.Background()) }()
+	}
+
+	var id string
+	err = txStore.db.QueryRow(ctx, `
+		SELECT id FROM channels
+		 WHERE id = $1::uuid AND type = 'group_dm' AND deleted_at IS NULL
+		 FOR UPDATE`, channelID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, 0, false, nil
+	}
+	if err != nil {
+		return false, 0, false, fmt.Errorf("блокировка группы: %w", err)
+	}
+
+	if err := txStore.db.QueryRow(ctx, `
+		SELECT count(*) FROM channel_recipients WHERE channel_id = $1::uuid`,
+		channelID).Scan(&count); err != nil {
+		return false, 0, true, fmt.Errorf("участники группы: %w", err)
+	}
+	if count >= limit {
+		return false, count, true, nil
+	}
+
+	tag, err := txStore.db.Exec(ctx, `
+		INSERT INTO channel_recipients (channel_id, user_id)
+		VALUES ($1::uuid, $2::uuid)
+		ON CONFLICT DO NOTHING`, channelID, userID)
+	if err != nil {
+		return false, count, true, fmt.Errorf("добавление участника группы: %w", err)
+	}
+	added = tag.RowsAffected() > 0
+	if added {
+		// Новый участник не должен видеть всю историю группы как
+		// непрочитанную: отмечаем всё существующее прочитанным.
+		if _, err := txStore.db.Exec(ctx, `
+			INSERT INTO read_states (user_id, channel_id, last_read_seq)
+			SELECT $2::uuid, $1::uuid, coalesce(max(seq), 0)
+			  FROM messages
+			 WHERE channel_id = $1::uuid AND deleted_at IS NULL
+			ON CONFLICT (user_id, channel_id) DO NOTHING`,
+			channelID, userID); err != nil {
+			return false, count, true, fmt.Errorf("read state группы: %w", err)
+		}
+	}
+
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return false, count, true, fmt.Errorf("коммит участника группы: %w", err)
+		}
+	}
+	return added, count, true, nil
 }
 
 // RemoveChannelRecipient удаляет участника и возвращает, сколько осталось.

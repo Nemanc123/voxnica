@@ -48,6 +48,8 @@ class AppController extends ChangeNotifier {
   bool _loadingMessages = false;
   bool _sending = false;
   bool _hasMore = true;
+  int _guildEpoch = 0;
+  int _messagesEpoch = 0;
   String? _error;
   IncomingCall? _incomingCall;
   Timer? _incomingTimer;
@@ -260,6 +262,8 @@ class AppController extends ChangeNotifier {
     bool notifyServer = true,
   }) async {
     _gatewayEpoch++;
+    _guildEpoch++;
+    _messagesEpoch++;
     final gateway = _gateway;
     _gateway = null;
     await _eventSub?.cancel();
@@ -334,6 +338,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> selectGuild(Guild guild) async {
+    final epoch = ++_guildEpoch;
     _dmHome = false;
     _guild = guild;
     _channels = const [];
@@ -350,8 +355,12 @@ class AppController extends ChangeNotifier {
 
     try {
       final detail = await api.guildDetail(guild.id);
+      if (epoch != _guildEpoch || _guild?.id != guild.id) return;
       _channels = detail.channels;
-      _members = await _loadMembers(guild.id);
+
+      final members = await _loadMembers(guild.id);
+      if (epoch != _guildEpoch || _guild?.id != guild.id) return;
+      _members = members;
 
       final first =
           _firstOrNull(_channels.where((c) => c.isText)) ??
@@ -368,6 +377,7 @@ class AppController extends ChangeNotifier {
         await selectChannel(first);
       }
     } catch (e) {
+      if (epoch != _guildEpoch) return;
       _error = _describe(e);
       notifyListeners();
     }
@@ -683,21 +693,28 @@ class AppController extends ChangeNotifier {
 
   Future<void> _loadMessages({required bool reset}) async {
     final channel = _channel;
-    if (channel == null || !channel.isText || _loadingMessages) return;
+    if (channel == null || !channel.isText) return;
 
-    if (!reset && !_hasMore) return;
-
-    _loadingMessages = true;
     if (reset) {
+      // Новый канал/перечитывание отменяет старый запрос: его ответ
+      // не должен перезаписать чужую ленту.
+      _messagesEpoch++;
       _messages = const [];
       _hasMore = true;
+      _loadingMessages = false;
+    } else if (_loadingMessages || !_hasMore) {
+      return;
     }
+
+    final epoch = _messagesEpoch;
+    _loadingMessages = true;
     notifyListeners();
 
     final before = reset || _messages.isEmpty ? 0 : _messages.first.seq;
 
     try {
       final batch = await api.messages(channel.id, before: before);
+      if (epoch != _messagesEpoch || _channel?.id != channel.id) return;
 
       if (reset) {
         _messages = batch;
@@ -709,10 +726,13 @@ class AppController extends ChangeNotifier {
       _sortMessages();
       _markRead();
     } catch (e) {
+      if (epoch != _messagesEpoch) return;
       _error = _describe(e);
     } finally {
-      _loadingMessages = false;
-      notifyListeners();
+      if (epoch == _messagesEpoch) {
+        _loadingMessages = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -721,11 +741,12 @@ class AppController extends ChangeNotifier {
     final channel = _channel;
     if (channel == null || !channel.isText || _messages.isEmpty) return;
 
+    final epoch = _messagesEpoch;
     var after = _messages.last.seq;
     try {
       for (var page = 0; page < 5; page++) {
         final batch = await api.messages(channel.id, after: after);
-        if (_channel?.id != channel.id) return;
+        if (epoch != _messagesEpoch || _channel?.id != channel.id) return;
         if (batch.isEmpty) return;
 
         final known = _messages.map((m) => m.id).toSet();

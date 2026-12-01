@@ -294,6 +294,18 @@ func (s *Store) ChannelsForGuild(ctx context.Context, guildID string) ([]Channel
 	return channels, rows.Err()
 }
 
+// SetChannelSlowmode меняет slowmode канала. Используется настройками
+// канала и тестами; API пока не выставлен.
+func (s *Store) SetChannelSlowmode(ctx context.Context, channelID string, seconds int) error {
+	if _, err := s.db.Exec(ctx,
+		`UPDATE channels SET slowmode_seconds = $2 WHERE id = $1::uuid AND deleted_at IS NULL`,
+		channelID, seconds,
+	); err != nil {
+		return fmt.Errorf("slowmode канала: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ChannelByID(ctx context.Context, channelID string) (Channel, error) {
 	const query = `
 		SELECT id::text, guild_id::text, parent_id::text, type, name, topic,

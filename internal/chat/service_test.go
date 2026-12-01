@@ -416,6 +416,21 @@ func (fakeStorage) Stat(_ context.Context, _ string) (int64, bool, error) {
 	return 10, true, nil
 }
 
+func TestSlowmodeBlocksSecondMessage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	if err := e.store.SetChannelSlowmode(ctx, e.channelID, 60); err != nil {
+		t.Fatalf("slowmode: %v", err)
+	}
+	if _, err := e.service.Post(ctx, e.owner, e.channelID, "первое", nil); err != nil {
+		t.Fatalf("первое сообщение: %v", err)
+	}
+	if _, err := e.service.Post(ctx, e.owner, e.channelID, "второе", nil); !errors.Is(err, chat.ErrValidation) {
+		t.Fatalf("ожидали ErrValidation от slowmode, получили %v", err)
+	}
+}
+
 func TestPostAttachmentsValidation(t *testing.T) {
 	e := newEnv(t)
 	e.service.WithStorage(fakeStorage{})

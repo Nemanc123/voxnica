@@ -87,6 +87,29 @@ func (s *Store) MessagesBefore(ctx context.Context, channelID string, before int
 	return out, rows.Err()
 }
 
+// LastMessageAt — время последнего неудалённого сообщения автора в канале.
+// Нужно для slowmode.
+func (s *Store) LastMessageAt(ctx context.Context, channelID, authorID string) (time.Time, bool, error) {
+	const query = `
+		SELECT created_at
+		  FROM messages
+		 WHERE channel_id = $1::uuid
+		   AND author_id = $2::uuid
+		   AND deleted_at IS NULL
+		 ORDER BY seq DESC
+		 LIMIT 1`
+
+	var at time.Time
+	err := s.db.QueryRow(ctx, query, channelID, authorID).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("последнее сообщение: %w", err)
+	}
+	return at, true, nil
+}
+
 func (s *Store) MessageByID(ctx context.Context, id string) (Message, error) {
 	const query = `SELECT ` + messageColumns + ` FROM messages WHERE id = $1::uuid`
 

@@ -69,10 +69,11 @@ type Service struct {
 	dm      *dm.Service
 	pub     Publisher
 	storage AttachmentStorage
+	now     func() time.Time
 }
 
 func NewService(st *store.Store, gs *guild.Service, pub Publisher) *Service {
-	return &Service{store: st, guild: gs, pub: pub}
+	return &Service{store: st, guild: gs, pub: pub, now: time.Now}
 }
 
 // WithDM включает личные каналы. Без него DM-каналы недоступны, а сервер
@@ -180,6 +181,18 @@ func (s *Service) post(ctx context.Context, actorID, channelID, content string, 
 	channel, err := s.authorize(ctx, actorID, channelID, want)
 	if err != nil {
 		return store.Message{}, nil, err
+	}
+
+	if channel.SlowmodeSeconds > 0 {
+		last, ok, err := s.store.LastMessageAt(ctx, channelID, actorID)
+		if err != nil {
+			return store.Message{}, nil, err
+		}
+		if ok && s.now().Before(last.Add(time.Duration(channel.SlowmodeSeconds)*time.Second)) {
+			return store.Message{}, nil, fmt.Errorf(
+				"%w: в канале медленный режим, подождите %d секунд",
+				ErrValidation, channel.SlowmodeSeconds)
+		}
 	}
 
 	// Вложения проверяем до создания сообщения: иначе при битом ключе

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -13,11 +14,17 @@ import (
 )
 
 type MessageHandlers struct {
-	svc *chat.Service
+	svc            *chat.Service
+	postLimiter    *rateLimiter
+	presignLimiter *rateLimiter
 }
 
 func NewMessageHandlers(svc *chat.Service) *MessageHandlers {
-	return &MessageHandlers{svc: svc}
+	return &MessageHandlers{
+		svc:            svc,
+		postLimiter:    newRateLimiter(5, 5*time.Second),
+		presignLimiter: newRateLimiter(10, time.Minute),
+	}
 }
 
 type createMessageRequest struct {
@@ -40,6 +47,11 @@ type updateMessageRequest struct {
 func (h *MessageHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	userID, _ := UserIDFrom(r.Context())
 	channelID := chi.URLParam(r, "channelID")
+
+	if !h.postLimiter.Allow(userID) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "слишком много сообщений, попробуйте через несколько секунд")
+		return
+	}
 
 	var req createMessageRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -76,6 +88,11 @@ type presignRequest struct {
 func (h *MessageHandlers) Presign(w http.ResponseWriter, r *http.Request) {
 	userID, _ := UserIDFrom(r.Context())
 	channelID := chi.URLParam(r, "channelID")
+
+	if !h.presignLimiter.Allow(userID) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "слишком много загрузок, попробуйте позже")
+		return
+	}
 
 	var req presignRequest
 	if err := decodeJSON(w, r, &req); err != nil {

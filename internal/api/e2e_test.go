@@ -249,6 +249,12 @@ func TestHTTPFlow(t *testing.T) {
 		t.Fatalf("участников %d, ожидали 2", got)
 	}
 
+	// 5.2. Зрители обычного канала — те же участники.
+	viewers := bob.mustDo("GET", "/api/v1/channels/"+channelID+"/viewers", nil, http.StatusOK)
+	if got := len(viewers["members"].([]any)); got != 2 {
+		t.Fatalf("зрителей канала %d, ожидали 2", got)
+	}
+
 	// 6. Непрочитанные у bob.
 	unread := bob.mustDo("GET", "/api/v1/guilds/"+guildID+"/unread", nil, http.StatusOK)
 	if got := unreadForChannel(t, unread, channelID); got != 2 {
@@ -294,6 +300,7 @@ func TestHTTPFlow(t *testing.T) {
 
 	stranger.mustDo("GET", "/api/v1/guilds/"+guildID+"/unread", nil, http.StatusForbidden)
 	stranger.mustDo("GET", "/api/v1/guilds/"+guildID+"/members", nil, http.StatusForbidden)
+	stranger.mustDo("GET", "/api/v1/channels/"+channelID+"/viewers", nil, http.StatusForbidden)
 }
 
 func randomName(seed int64, prefix string) string {

@@ -38,6 +38,12 @@ class AppController extends ChangeNotifier {
   DmChannel? _dm;
   List<Message> _messages = const [];
   Map<String, GuildMember> _members = const {};
+  Map<String, List<GuildMember>> _channelViewers = const {};
+  final Set<String> _viewerRequests = {};
+  Map<String, List<VoiceParticipant>> _voiceByChannel = const {};
+  Set<String> _onlineMemberIds = const {};
+  bool _presenceLoaded = false;
+  final Map<String, Timer> _voiceRefreshTimers = {};
   bool _busy = false;
   bool _loadingMessages = false;
   bool _sending = false;
@@ -83,6 +89,10 @@ class AppController extends ChangeNotifier {
     _channel = null;
     _dm = null;
     _messages = const [];
+    _channelViewers = const {};
+    _voiceByChannel = const {};
+    _onlineMemberIds = const {};
+    _presenceLoaded = false;
     _error = null;
     notifyListeners();
   }
@@ -96,6 +106,37 @@ class AppController extends ChangeNotifier {
     final member = _members[userId];
     if (member != null) return member.name;
     return userId.length >= 8 ? userId.substring(0, 8) : userId;
+  }
+
+  /// Участники, которым сервер разрешает видеть канал.
+  List<GuildMember> channelViewers(String channelId) =>
+      _channelViewers[channelId] ?? const [];
+
+  Set<String> get onlineMemberIds => _onlineMemberIds;
+  bool get presenceLoaded => _presenceLoaded;
+  bool isMemberOnline(String userId) => _onlineMemberIds.contains(userId);
+
+  /// Кто сейчас сидит в голосовом канале. Своего пользователя добавляем
+  /// сразу после подключения, не дожидаясь вебхука LiveKit.
+  List<VoiceParticipant> voiceParticipantsFor(String channelId) {
+    final participants = <VoiceParticipant>[...?_voiceByChannel[channelId]];
+    final self = _user;
+    if (self != null && voice.connected && voice.channelId == channelId) {
+      final me = VoiceParticipant(
+        userId: self.id,
+        username: self.username,
+        displayName: self.displayName,
+        selfMute: !voice.micEnabled,
+        selfDeaf: voice.deafened,
+      );
+      final index = participants.indexWhere((p) => p.userId == self.id);
+      if (index >= 0) {
+        participants[index] = me;
+      } else {
+        participants.insert(0, me);
+      }
+    }
+    return participants;
   }
 
   bool get busy => _busy;
@@ -244,6 +285,10 @@ class AppController extends ChangeNotifier {
     _dm = null;
     _messages = const [];
     _members = const {};
+    _channelViewers = const {};
+    _voiceByChannel = const {};
+    _onlineMemberIds = const {};
+    _presenceLoaded = false;
     _error = null;
     _incomingTimer?.cancel();
     _incomingCall = null;
@@ -265,6 +310,10 @@ class AppController extends ChangeNotifier {
         _channels = const [];
         _channel = null;
         _messages = const [];
+        _channelViewers = const {};
+        _voiceByChannel = const {};
+        _onlineMemberIds = const {};
+        _presenceLoaded = false;
         notifyListeners();
         return;
       }
@@ -290,6 +339,10 @@ class AppController extends ChangeNotifier {
     _dm = null;
     _messages = const [];
     _members = const {};
+    _channelViewers = const {};
+    _voiceByChannel = const {};
+    _onlineMemberIds = const {};
+    _presenceLoaded = false;
     _error = null;
     notifyListeners();
 
@@ -303,6 +356,11 @@ class AppController extends ChangeNotifier {
           _firstOrNull(_channels.where((c) => c.isVoice));
 
       notifyListeners();
+
+      // Присутствие и занятость голосовых каналов не должны задерживать
+      // показ ленты: они догружаются в фоне.
+      unawaited(_loadPresence(guild.id));
+      unawaited(_loadVoiceOccupancy(guild.id));
 
       if (first != null) {
         await selectChannel(first);
@@ -321,9 +379,95 @@ class AppController extends ChangeNotifier {
     _error = null;
     notifyListeners();
 
+    if (channel.isText && !channel.isDm) {
+      unawaited(loadChannelViewers(channel.id, force: true));
+    }
+
     if (channel.isText) {
       await _loadMessages(reset: true);
     }
+  }
+
+  /// Загружает участников, которым виден канал. При ошибке показываем
+  /// общий список сервера — он уже есть в памяти.
+  Future<void> loadChannelViewers(
+    String channelId, {
+    bool force = false,
+  }) async {
+    if (!force && _channelViewers.containsKey(channelId)) return;
+    if (!_viewerRequests.add(channelId)) return;
+
+    try {
+      final viewers = await api.channelViewers(channelId);
+      _channelViewers = {..._channelViewers, channelId: viewers};
+    } catch (_) {
+      _channelViewers = {..._channelViewers, channelId: members};
+    } finally {
+      _viewerRequests.remove(channelId);
+    }
+    notifyListeners();
+  }
+
+  /// Онлайн-участники текущего сервера.
+  Future<void> _loadPresence(String guildId) async {
+    try {
+      final online = await api.guildPresence(guildId);
+      if (_guild?.id != guildId) return;
+      _onlineMemberIds = online;
+      _presenceLoaded = true;
+      notifyListeners();
+    } catch (_) {
+      // Присутствие — украшение: без него список остаётся рабочим.
+    }
+  }
+
+  /// Занятость всех голосовых каналов сервера. Запросы идут параллельно,
+  /// чтобы сайдбар не ждал их по очереди.
+  Future<void> _loadVoiceOccupancy(String guildId) async {
+    final channels = _channels.where((c) => c.isVoice).toList();
+    if (channels.isEmpty) return;
+
+    final results = await Future.wait(
+      channels.map((channel) async {
+        try {
+          return MapEntry(channel.id, await api.voiceParticipants(channel.id));
+        } catch (_) {
+          return MapEntry(channel.id, const <VoiceParticipant>[]);
+        }
+      }),
+    );
+    if (_guild?.id != guildId) return;
+
+    final next = {..._voiceByChannel};
+    for (final entry in results) {
+      next[entry.key] = entry.value;
+    }
+    _voiceByChannel = next;
+    notifyListeners();
+  }
+
+  Future<void> _refreshVoiceChannel(String channelId) async {
+    try {
+      final participants = await api.voiceParticipants(channelId);
+      _voiceByChannel = {..._voiceByChannel, channelId: participants};
+      notifyListeners();
+    } catch (_) {
+      // Список обновится при следующем событии.
+    }
+  }
+
+  /// События голоса приходят пачками (вход, mute, выход), поэтому
+  /// запрос на канал склеиваем в один.
+  void _scheduleVoiceRefresh(String channelId) {
+    if (!_channels.any((c) => c.id == channelId && c.isVoice)) return;
+    _voiceRefreshTimers[channelId]?.cancel();
+    _voiceRefreshTimers[channelId] = Timer(
+      const Duration(milliseconds: 300),
+      () {
+        _voiceRefreshTimers.remove(channelId);
+        unawaited(_refreshVoiceChannel(channelId));
+      },
+    );
   }
 
   /// Загружает список личных каналов. Ошибка не критична: остальной UI живёт.
@@ -776,7 +920,50 @@ class AppController extends ChangeNotifier {
     _channel = channel;
     _callNotice = null;
     notifyListeners();
+
+    final previous = voice.channelId;
     await voice.join(channel.id);
+    if (!voice.connected) {
+      _callNotice = voice.error ?? 'Не удалось подключиться к каналу';
+    } else if (channel.isVoice) {
+      unawaited(_refreshVoiceChannel(channel.id));
+    }
+    if (previous != null && previous != channel.id) {
+      unawaited(_refreshVoiceChannel(previous));
+    }
+    notifyListeners();
+  }
+
+  /// Один клик по голосовому каналу: подключиться, но не уходить
+  /// с открытого текстового канала.
+  Future<void> connectVoice(Channel channel) async {
+    _callNotice = null;
+    if (voice.channelId == channel.id && voice.connected) return;
+    if (voice.connecting) return;
+    notifyListeners();
+
+    final previous = voice.channelId;
+    await voice.join(channel.id);
+    if (!voice.connected) {
+      _callNotice = voice.error ?? 'Не удалось подключиться к каналу';
+    } else {
+      unawaited(_refreshVoiceChannel(channel.id));
+    }
+    if (previous != null && previous != channel.id) {
+      unawaited(_refreshVoiceChannel(previous));
+    }
+    notifyListeners();
+  }
+
+  /// Двойной клик по голосовому каналу: подключиться и открыть экран
+  /// звонка.
+  Future<void> openVoiceChannel(Channel channel) async {
+    _channel = channel;
+    _dm = null;
+    _messages = const [];
+    _error = null;
+    notifyListeners();
+    await connectVoice(channel);
   }
 
   /// Звонок в личный канал: сначала входим сами, потом звоним собеседнику.
@@ -843,8 +1030,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> leaveVoice() async {
+    final previous = voice.channelId;
     _callNotice = null;
     await voice.leave();
+    if (previous != null) {
+      unawaited(_refreshVoiceChannel(previous));
+    }
     notifyListeners();
   }
 
@@ -861,6 +1052,16 @@ class AppController extends ChangeNotifier {
     _statusSub = gateway.statuses.listen((status) {
       _gatewayStatus = status;
       notifyListeners();
+
+      // После переподключения события могли потеряться: обновляем
+      // присутствие и занятость голосовых каналов.
+      if (status == GatewayStatus.connected) {
+        final guild = _guild;
+        if (guild != null) {
+          unawaited(_loadPresence(guild.id));
+          unawaited(_loadVoiceOccupancy(guild.id));
+        }
+      }
     });
 
     unawaited(gateway.connect());
@@ -956,10 +1157,29 @@ class AppController extends ChangeNotifier {
           unawaited(_loadDms());
           break;
         }
+      case 'PRESENCE_UPDATE':
+        {
+          final data = event.data;
+          if (data is Map<String, dynamic>) {
+            final userId = data['user_id'] as String?;
+            if (userId != null && _members.containsKey(userId)) {
+              final online = (data['status'] as String?) == 'online';
+              final next = {..._onlineMemberIds};
+              if (online) {
+                next.add(userId);
+              } else {
+                next.remove(userId);
+              }
+              _onlineMemberIds = next;
+              notifyListeners();
+            }
+            friends.applyEvent(event.type, data);
+          }
+          break;
+        }
       case 'FRIEND_REQUEST':
       case 'FRIEND_ACCEPT':
       case 'RELATIONSHIP_REMOVE':
-      case 'PRESENCE_UPDATE':
         {
           final data = event.data;
           if (data is Map<String, dynamic>) {
@@ -1023,9 +1243,14 @@ class AppController extends ChangeNotifier {
       case 'VOICE_STATE_UPDATE':
         {
           final data = event.data;
-          if (data is Map<String, dynamic> &&
-              data['channel_id'] == voice.channelId) {
-            unawaited(voice.refreshParticipants());
+          final channelId = data is Map<String, dynamic>
+              ? data['channel_id'] as String?
+              : null;
+          if (channelId != null) {
+            _scheduleVoiceRefresh(channelId);
+            if (channelId == voice.channelId) {
+              unawaited(voice.refreshParticipants());
+            }
           }
           break;
         }
@@ -1096,6 +1321,10 @@ class AppController extends ChangeNotifier {
     final gateway = _gateway;
 
     _incomingTimer?.cancel();
+    for (final timer in _voiceRefreshTimers.values) {
+      timer.cancel();
+    }
+    _voiceRefreshTimers.clear();
     if (eventSub != null) unawaited(eventSub.cancel());
     if (statusSub != null) unawaited(statusSub.cancel());
     if (gateway != null) unawaited(gateway.dispose());

@@ -108,6 +108,7 @@ func NewRouter(d Deps) http.Handler {
 			// Сообщения.
 			r.Post("/channels/{channelID}/messages", d.Messages.Create)
 			r.Get("/channels/{channelID}/messages", d.Messages.List)
+			r.Get("/channels/{channelID}/viewers", d.Guild.ChannelViewers)
 			r.Post("/channels/{channelID}/attachments/presign", d.Messages.Presign)
 			r.Get("/attachments/{attachmentID}/download", d.Messages.DownloadAttachment)
 			r.Patch("/messages/{messageID}", d.Messages.Update)

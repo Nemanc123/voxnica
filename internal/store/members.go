@@ -15,6 +15,38 @@ type Member struct {
 	JoinedAt    time.Time
 }
 
+// MemberRole — назначение роли участнику. Нужно, чтобы посчитать
+// права сразу для всех участников сервера, не делая запрос на каждого.
+type MemberRole struct {
+	UserID string
+	RoleID string
+}
+
+// MemberRolesForGuild отдаёт все назначения ролей сервера.
+func (s *Store) MemberRolesForGuild(ctx context.Context, guildID string) ([]MemberRole, error) {
+	const query = `
+		SELECT user_id::text, role_id::text
+		  FROM member_roles
+		 WHERE guild_id = $1::uuid`
+
+	rows, err := s.db.Query(ctx, query, guildID)
+	if err != nil {
+		return nil, fmt.Errorf("роли участников сервера: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]MemberRole, 0, 16)
+	for rows.Next() {
+		var mr MemberRole
+		if err := rows.Scan(&mr.UserID, &mr.RoleID); err != nil {
+			return nil, fmt.Errorf("чтение роли участника: %w", err)
+		}
+		out = append(out, mr)
+	}
+
+	return out, rows.Err()
+}
+
 // MembersForGuild отдаёт участников в порядке вступления.
 func (s *Store) MembersForGuild(ctx context.Context, guildID string) ([]Member, error) {
 	const query = `

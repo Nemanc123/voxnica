@@ -304,6 +304,16 @@ type memberResponse struct {
 	JoinedAt    string  `json:"joined_at"`
 }
 
+func toMemberResponse(m store.Member) memberResponse {
+	return memberResponse{
+		UserID:      m.UserID,
+		Username:    m.Username,
+		DisplayName: m.DisplayName,
+		Nickname:    m.Nickname,
+		JoinedAt:    m.JoinedAt.UTC().Format(time.RFC3339),
+	}
+}
+
 // Members отдаёт участников сервера. Имена нужны клиенту, чтобы
 // показывать автора сообщения, а не префикс UUID.
 func (h *GuildHandlers) Members(w http.ResponseWriter, r *http.Request) {
@@ -318,13 +328,28 @@ func (h *GuildHandlers) Members(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]memberResponse, 0, len(members))
 	for _, m := range members {
-		out = append(out, memberResponse{
-			UserID:      m.UserID,
-			Username:    m.Username,
-			DisplayName: m.DisplayName,
-			Nickname:    m.Nickname,
-			JoinedAt:    m.JoinedAt.UTC().Format(time.RFC3339),
-		})
+		out = append(out, toMemberResponse(m))
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"members": out})
+}
+
+// ChannelViewers отдаёт участников, которым виден канал. Клиент
+// показывает их в правой панели; в приватном канале список уже
+// отфильтрован по VIEW_CHANNEL.
+func (h *GuildHandlers) ChannelViewers(w http.ResponseWriter, r *http.Request) {
+	userID, _ := UserIDFrom(r.Context())
+	channelID := chi.URLParam(r, "channelID")
+
+	members, err := h.svc.ChannelViewers(r.Context(), userID, channelID)
+	if err != nil {
+		mapGuildError(w, err)
+		return
+	}
+
+	out := make([]memberResponse, 0, len(members))
+	for _, m := range members {
+		out = append(out, toMemberResponse(m))
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})

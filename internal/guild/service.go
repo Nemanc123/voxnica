@@ -214,6 +214,19 @@ func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID st
 		return 0, err
 	}
 
+	return computeChannelPermissions(base, everyoneRoleID, assigned, overwrites, userID), nil
+}
+
+// computeChannelPermissions применяет переопределения канала к базе
+// участника. Вынесено отдельно, чтобы список зрителей канала считал
+// права тем же кодом, что и обычная проверка Permissions.
+func computeChannelPermissions(
+	base perms.Permission,
+	everyoneID string,
+	assigned map[string]bool,
+	overwrites []store.ChannelOverwrite,
+	userID string,
+) perms.Permission {
 	pc := perms.Context{Base: base}
 	for _, o := range overwrites {
 		ow := perms.Overwrite{Allow: perms.Permission(o.Allow), Deny: perms.Permission(o.Deny)}
@@ -221,7 +234,7 @@ func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID st
 		switch o.TargetType {
 		case "role":
 			switch {
-			case o.TargetID == everyoneRoleID:
+			case o.TargetID == everyoneID:
 				pc.Everyone = ow
 			case assigned[o.TargetID]:
 				pc.Roles = append(pc.Roles, ow)
@@ -234,7 +247,96 @@ func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID st
 		}
 	}
 
-	return perms.Compute(pc), nil
+	return perms.Compute(pc)
+}
+
+// ChannelViewers возвращает участников сервера, которым виден канал.
+//
+// Нужен правой панели клиента: в приватном канале список должен
+// содержать только тех, у кого есть VIEW_CHANNEL. Права считаются
+// пакетно — роли, назначения и переопределения читаются по одному разу,
+// а не запросом на каждого участника.
+func (s *Service) ChannelViewers(ctx context.Context, actorID, channelID string) ([]store.Member, error) {
+	channel, err := s.store.ChannelByID(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if channel.GuildID == nil {
+		// У личных каналов нет серверных ролей и списка зрителей.
+		return nil, ErrForbidden
+	}
+	guildID := *channel.GuildID
+
+	if err := s.RequireMember(ctx, actorID, guildID); err != nil {
+		return nil, err
+	}
+
+	// Тот, кто сам не видит канал, не должен узнать и его аудиторию.
+	actorPerms, err := s.Permissions(ctx, guildID, actorID, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if !actorPerms.Has(perms.ViewChannel) {
+		return nil, ErrForbidden
+	}
+
+	g, err := s.store.GuildByID(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := s.store.RolesForGuild(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.store.MembersForGuild(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.store.MemberRolesForGuild(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+	overwrites, err := s.store.OverwritesForChannel(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+
+	var everyoneID string
+	var everyonePerms perms.Permission
+	rolePerms := make(map[string]perms.Permission, len(roles))
+	for _, role := range roles {
+		rolePerms[role.ID] = perms.Permission(role.Permissions)
+		if role.IsDefault {
+			everyoneID = role.ID
+			everyonePerms = perms.Permission(role.Permissions)
+		}
+	}
+
+	byUser := make(map[string][]string, len(members))
+	for _, link := range links {
+		byUser[link.UserID] = append(byUser[link.UserID], link.RoleID)
+	}
+
+	out := make([]store.Member, 0, len(members))
+	for _, member := range members {
+		base := everyonePerms
+		assigned := make(map[string]bool, len(byUser[member.UserID]))
+		for _, roleID := range byUser[member.UserID] {
+			base |= rolePerms[roleID]
+			assigned[roleID] = true
+		}
+		// Владелец сервера — администратор, как и в Permissions.
+		if g.OwnerID == member.UserID {
+			base |= perms.Administrator
+		}
+
+		p := computeChannelPermissions(base, everyoneID, assigned, overwrites, member.UserID)
+		if p.Has(perms.ViewChannel) {
+			out = append(out, member)
+		}
+	}
+
+	return out, nil
 }
 
 type CreateChannelInput struct {

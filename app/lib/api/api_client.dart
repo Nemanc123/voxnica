@@ -131,10 +131,7 @@ class ApiClient {
     await _request(
       'POST',
       '/auth/password',
-      body: {
-        'current_password': currentPassword,
-        'new_password': newPassword,
-      },
+      body: {'current_password': currentPassword, 'new_password': newPassword},
     );
     await _clearSession();
   }
@@ -182,6 +179,21 @@ class ApiClient {
     final json = await _request('GET', '/guilds/$guildId/members');
     final raw = json?['members'] as List<dynamic>? ?? [];
     return raw.cast<Map<String, dynamic>>().map(GuildMember.fromJson).toList();
+  }
+
+  /// Участники, которым виден канал. Сервер уже отфильтровал их по
+  /// VIEW_CHANNEL, поэтому клиенту не нужно считать права самому.
+  Future<List<GuildMember>> channelViewers(String channelId) async {
+    final json = await _request('GET', '/channels/$channelId/viewers');
+    final raw = json?['members'] as List<dynamic>? ?? [];
+    return raw.cast<Map<String, dynamic>>().map(GuildMember.fromJson).toList();
+  }
+
+  /// Кто из участников сервера сейчас в сети.
+  Future<Set<String>> guildPresence(String guildId) async {
+    final json = await _request('GET', '/guilds/$guildId/presence');
+    final raw = json?['online'] as List<dynamic>? ?? const [];
+    return raw.whereType<String>().toSet();
   }
 
   /// Создаёт приглашение и возвращает код.

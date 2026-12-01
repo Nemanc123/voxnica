@@ -177,7 +177,13 @@ void main() {
 
     expect(find.byKey(const ValueKey('dm-call-stage')), findsOneWidget);
     expect(find.text('Написать в личные сообщения'), findsOneWidget);
-    expect(find.text('говорит'), findsOneWidget);
+
+    // Говорящий участник выделен зелёной рамкой плитки.
+    final tile = tester.widget<AnimatedContainer>(
+      find.byKey(const Key('call-tile-friend')),
+    );
+    final border = (tile.decoration! as BoxDecoration).border! as Border;
+    expect(border.top.color, kOnline);
     expect(find.byIcon(Icons.mic_off), findsWidgets);
   });
 

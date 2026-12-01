@@ -214,6 +214,73 @@ func TestOverwriteDeniesMessages(t *testing.T) {
 	}
 }
 
+func TestChannelViewersRespectsViewChannel(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	detail, err := e.service.CreateGuild(ctx, e.owner, "Приватный канал")
+	if err != nil {
+		t.Fatalf("создание: %v", err)
+	}
+	if err := e.store.AddMember(ctx, detail.Guild.ID, e.member); err != nil {
+		t.Fatalf("добавление: %v", err)
+	}
+
+	var textChannel, everyoneRole string
+	for _, ch := range detail.Channels {
+		if ch.Type == "text" {
+			textChannel = ch.ID
+		}
+	}
+	for _, r := range detail.Roles {
+		if r.IsDefault {
+			everyoneRole = r.ID
+		}
+	}
+
+	// По умолчанию канал видят все участники сервера.
+	viewers, err := e.service.ChannelViewers(ctx, e.owner, textChannel)
+	if err != nil {
+		t.Fatalf("зрители: %v", err)
+	}
+	if len(viewers) != 2 {
+		t.Fatalf("зрителей %d, ожидали 2", len(viewers))
+	}
+
+	// Запрет VIEW_CHANNEL для @everyone убирает обычного участника,
+	// но владелец-администратор канал по-прежнему видит.
+	if err := e.store.UpsertOverwrite(ctx, textChannel, "role", everyoneRole,
+		0, int64(perms.ViewChannel)); err != nil {
+		t.Fatalf("переопределение: %v", err)
+	}
+
+	viewers, err = e.service.ChannelViewers(ctx, e.owner, textChannel)
+	if err != nil {
+		t.Fatalf("зрители после запрета: %v", err)
+	}
+	if len(viewers) != 1 || viewers[0].UserID != e.owner {
+		t.Fatalf("зрители после запрета = %+v, ожидали только владельца", viewers)
+	}
+
+	// Участник без прав не должен ни видеть канал, ни узнавать его аудиторию.
+	if _, err := e.service.ChannelViewers(ctx, e.member, textChannel); !errors.Is(err, guild.ErrForbidden) {
+		t.Fatalf("ожидали запрет для участника, получили %v", err)
+	}
+
+	// Персональное разрешение возвращает участника в список.
+	if err := e.store.UpsertOverwrite(ctx, textChannel, "member", e.member,
+		int64(perms.ViewChannel), 0); err != nil {
+		t.Fatalf("личное переопределение: %v", err)
+	}
+	viewers, err = e.service.ChannelViewers(ctx, e.owner, textChannel)
+	if err != nil {
+		t.Fatalf("зрители после личного разрешения: %v", err)
+	}
+	if len(viewers) != 2 {
+		t.Fatalf("зрителей после разрешения %d, ожидали 2", len(viewers))
+	}
+}
+
 func TestCreateChannelRequiresPermission(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -45,12 +47,40 @@ class HomeScreen extends StatelessWidget {
       );
     }
 
+    Future<void> connectVoice(Channel channel) async {
+      if (wide) {
+        await controller.connectVoice(channel);
+        return;
+      }
+      // На телефоне сайдбар и лента не помещаются рядом: одно касание
+      // открывает экран канала, чтобы подключение было видно.
+      await controller.openVoiceChannel(channel);
+      if (!context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChannelScreen(controller: controller),
+        ),
+      );
+    }
+
+    Future<void> openVoice(Channel channel) async {
+      await controller.openVoiceChannel(channel);
+      if (wide || !context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChannelScreen(controller: controller),
+        ),
+      );
+    }
+
     final Widget sidebar = controller.dmHome
         ? _DmHomeSidebar(controller: controller, onOpenDm: openDm)
         : _ChannelSidebar(
             controller: controller,
             onOpenChannel: openChannel,
             onOpenDm: openDm,
+            onVoiceConnect: connectVoice,
+            onVoiceOpen: openVoice,
           );
 
     return Scaffold(
@@ -195,11 +225,15 @@ class _ChannelSidebar extends StatelessWidget {
     required this.controller,
     required this.onOpenChannel,
     required this.onOpenDm,
+    required this.onVoiceConnect,
+    required this.onVoiceOpen,
   });
 
   final AppController controller;
   final Future<void> Function(Channel) onOpenChannel;
   final Future<void> Function(DmChannel) onOpenDm;
+  final Future<void> Function(Channel) onVoiceConnect;
+  final Future<void> Function(Channel) onVoiceOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -286,12 +320,20 @@ class _ChannelSidebar extends StatelessWidget {
                   if (controller.voiceChannels.isNotEmpty)
                     const _GroupLabel('ГОЛОСОВЫЕ КАНАЛЫ'),
                   ...controller.voiceChannels.map(
-                    (channel) => _ChannelTile(
-                      channel: channel,
-                      selected:
-                          controller.dm == null &&
-                          controller.channel?.id == channel.id,
-                      onTap: () => onOpenChannel(channel),
+                    (channel) => ListenableBuilder(
+                      listenable: controller.voice,
+                      builder: (context, _) => _VoiceChannelTile(
+                        channel: channel,
+                        connected:
+                            controller.voice.channelId == channel.id &&
+                            controller.voice.connected,
+                        participants: controller.voiceParticipantsFor(
+                          channel.id,
+                        ),
+                        isSpeaking: controller.voice.isSpeaking,
+                        onTap: () => onVoiceConnect(channel),
+                        onDoubleTap: () => onVoiceOpen(channel),
+                      ),
                     ),
                   ),
                 ] else
@@ -313,24 +355,8 @@ class _ChannelSidebar extends StatelessWidget {
     );
   }
 
-  Future<void> _invite(BuildContext context) async {
-    final code = await controller.createInvite();
-    if (!context.mounted) return;
-
-    if (code == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(controller.error ?? 'Не удалось создать приглашение'),
-        ),
-      );
-      return;
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => InviteCodeDialog(code: code),
-    );
-  }
+  Future<void> _invite(BuildContext context) =>
+      _showGuildInvite(context, controller);
 
   Future<void> _createChannel(BuildContext context) async {
     final result = await showDialog<({String name, String type})>(
@@ -776,6 +802,146 @@ class _ChannelTile extends StatelessWidget {
   }
 }
 
+/// Голосовой канал в сайдбаре: один клик подключает, двойной —
+/// открывает экран звонка. Под названием видны аватары сидящих,
+/// говорящий обведён зелёным.
+class _VoiceChannelTile extends StatelessWidget {
+  const _VoiceChannelTile({
+    required this.channel,
+    required this.connected,
+    required this.participants,
+    required this.isSpeaking,
+    required this.onTap,
+    required this.onDoubleTap,
+  });
+
+  final Channel channel;
+  final bool connected;
+  final List<VoiceParticipant> participants;
+  final bool Function(String) isSpeaking;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Material(
+        color: connected ? const Color(0xFF35373C) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          key: Key('voice-channel-${channel.id}'),
+          borderRadius: BorderRadius.circular(6),
+          onTap: onTap,
+          onDoubleTap: onDoubleTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      connected ? Icons.headset_mic : Icons.volume_up,
+                      size: 18,
+                      color: connected ? kOnline : kTextMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        channel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: connected ? kTextPrimary : kTextMuted,
+                          fontWeight: connected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                for (final participant in participants)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 26, top: 3),
+                    child: Row(
+                      children: [
+                        AnimatedContainer(
+                          key: Key(
+                            'voice-avatar-${channel.id}-${participant.userId}',
+                          ),
+                          duration: const Duration(milliseconds: 120),
+                          width: 24,
+                          height: 24,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _avatarColor(participant.userId),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isSpeaking(participant.userId)
+                                  ? kOnline
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                          child: Text(
+                            participant.name.isEmpty
+                                ? '?'
+                                : participant.name
+                                      .substring(0, 1)
+                                      .toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            participant.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isSpeaking(participant.userId)
+                                  ? kOnline
+                                  : kTextMuted,
+                              fontWeight: isSpeaking(participant.userId)
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                        if (participant.selfMute)
+                          const Icon(
+                            Icons.mic_off,
+                            size: 13,
+                            color: kTextMuted,
+                          ),
+                        if (participant.selfDeaf)
+                          const Padding(
+                            padding: EdgeInsets.only(left: 3),
+                            child: Icon(
+                              Icons.volume_off,
+                              size: 13,
+                              color: kTextMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DmTile extends StatelessWidget {
   const _DmTile({
     required this.dm,
@@ -993,15 +1159,299 @@ class ChannelPane extends StatelessWidget {
       return _VoicePanel(controller: controller, channel: channel);
     }
 
+    if (!channel.isDm) {
+      return _GuildTextChannel(controller: controller, channel: channel);
+    }
+
     return _TextChannel(controller: controller, channel: channel);
   }
 }
 
-class _TextChannel extends StatefulWidget {
-  const _TextChannel({required this.controller, required this.channel});
+/// Текстовый канал сервера: лента плюс правая панель участников,
+/// которым этот канал виден. На узком экране панель открывается
+/// кнопкой в шапке.
+class _GuildTextChannel extends StatefulWidget {
+  const _GuildTextChannel({required this.controller, required this.channel});
 
   final AppController controller;
   final Channel channel;
+
+  @override
+  State<_GuildTextChannel> createState() => _GuildTextChannelState();
+}
+
+class _GuildTextChannelState extends State<_GuildTextChannel> {
+  bool? _showMembers;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.loadChannelViewers(widget.channel.id));
+  }
+
+  @override
+  void didUpdateWidget(covariant _GuildTextChannel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.channel.id != widget.channel.id) {
+      unawaited(
+        widget.controller.loadChannelViewers(widget.channel.id, force: true),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 760;
+        final show = wide && (_showMembers ?? true);
+        final members = _MemberSidebar(
+          controller: widget.controller,
+          channel: widget.channel,
+        );
+
+        return Row(
+          children: [
+            Expanded(
+              child: _TextChannel(
+                controller: widget.controller,
+                channel: widget.channel,
+                trailing: IconButton(
+                  key: const Key('members-toggle'),
+                  tooltip: show ? 'Скрыть участников' : 'Показать участников',
+                  onPressed: () {
+                    if (wide) {
+                      setState(() => _showMembers = !show);
+                      return;
+                    }
+                    showDialog<void>(
+                      context: context,
+                      builder: (context) => Dialog(
+                        backgroundColor: kSidebar,
+                        child: SizedBox(
+                          width: 300,
+                          height: 460,
+                          child: ListenableBuilder(
+                            listenable: widget.controller,
+                            builder: (context, _) => members,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.people_outline, size: 20),
+                ),
+              ),
+            ),
+            if (show) ...[
+              const VerticalDivider(width: 1, color: Color(0xFF1E1F22)),
+              SizedBox(width: 240, child: members),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Правая панель: только те участники, кому сервер разрешает видеть
+/// канал. В обычном канале это все, в приватном — отфильтрованный список.
+class _MemberSidebar extends StatelessWidget {
+  const _MemberSidebar({required this.controller, required this.channel});
+
+  final AppController controller;
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final viewers = controller.channelViewers(channel.id);
+    final total = controller.members.length;
+    final restricted = viewers.isNotEmpty && viewers.length < total;
+    final online = viewers
+        .where((m) => controller.isMemberOnline(m.userId))
+        .toList();
+    final offline = viewers
+        .where((m) => !controller.isMemberOnline(m.userId))
+        .toList();
+    final presenceReady = controller.presenceLoaded;
+
+    return Container(
+      key: const Key('member-sidebar'),
+      color: kSidebar,
+      child: Column(
+        children: [
+          Container(
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: Color(0xFF1E1F22))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'УЧАСТНИКИ — ${viewers.length}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: kTextMuted,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+                if (restricted)
+                  Tooltip(
+                    message:
+                        'Канал видят ${viewers.length} из $total участников сервера',
+                    child: const Icon(
+                      Icons.lock_outline,
+                      size: 16,
+                      color: kTextMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: viewers.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Список участников загружается…',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: kTextMuted, fontSize: 12),
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    children: [
+                      if (presenceReady) ...[
+                        if (online.isNotEmpty)
+                          _MemberGroup(
+                            title: 'В СЕТИ — ${online.length}',
+                            members: online,
+                            online: true,
+                          ),
+                        if (offline.isNotEmpty)
+                          _MemberGroup(
+                            title: 'НЕ В СЕТИ — ${offline.length}',
+                            members: offline,
+                            online: false,
+                          ),
+                      ] else
+                        _MemberGroup(
+                          title: 'УЧАСТНИКИ — ${viewers.length}',
+                          members: viewers,
+                          online: false,
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberGroup extends StatelessWidget {
+  const _MemberGroup({
+    required this.title,
+    required this.members,
+    required this.online,
+  });
+
+  final String title;
+  final List<GuildMember> members;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 16, 12, 4),
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: kTextMuted,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ),
+        for (final member in members)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundColor: _avatarColor(member.userId),
+                      child: Text(
+                        member.name.isEmpty
+                            ? '?'
+                            : member.name.substring(0, 1).toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (online)
+                      Positioned(
+                        right: -1,
+                        bottom: -1,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: kOnline,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: kSidebar, width: 2),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    member.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: online ? kTextPrimary : kTextMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TextChannel extends StatefulWidget {
+  const _TextChannel({
+    required this.controller,
+    required this.channel,
+    this.trailing,
+  });
+
+  final AppController controller;
+  final Channel channel;
+  final Widget? trailing;
 
   @override
   State<_TextChannel> createState() => _TextChannelState();
@@ -1179,7 +1629,7 @@ class _TextChannelState extends State<_TextChannel> {
                       ),
                     ],
                   )
-                : null,
+                : widget.trailing,
           ),
           Expanded(
             child: messages.isEmpty
@@ -1507,6 +1957,7 @@ class _VoicePanel extends StatelessWidget {
             voice: voice,
             channel: channel,
             onScreenShare: () => _toggleScreenShare(context),
+            onInvite: () => _showGuildInvite(context, controller),
           );
         }
 
@@ -1927,6 +2378,7 @@ class _ActiveCall extends StatelessWidget {
     required this.voice,
     required this.channel,
     required this.onScreenShare,
+    this.onInvite,
     this.showHeader = true,
   });
 
@@ -1934,6 +2386,7 @@ class _ActiveCall extends StatelessWidget {
   final VoiceController voice;
   final Channel channel;
   final Future<void> Function() onScreenShare;
+  final Future<void> Function()? onInvite;
   final bool showHeader;
 
   @override
@@ -1954,7 +2407,11 @@ class _ActiveCall extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.call, size: 18, color: kTextMuted),
+                  Icon(
+                    channel.isDm ? Icons.call : Icons.volume_up,
+                    size: 18,
+                    color: kTextMuted,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1988,12 +2445,24 @@ class _ActiveCall extends StatelessWidget {
           Expanded(
             child: _CallStage(controller: controller, voice: voice),
           ),
-          _CallControls(
-            controller: controller,
-            voice: voice,
-            onScreenShare: onScreenShare,
+          if (onInvite != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: OutlinedButton.icon(
+                onPressed: onInvite,
+                icon: const Icon(Icons.person_add_alt_1, size: 18),
+                label: const Text('Пригласить в сервер'),
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            color: const Color(0xFF0C0D0F),
+            child: _CallControls(
+              controller: controller,
+              voice: voice,
+              onScreenShare: onScreenShare,
+            ),
           ),
-          const SizedBox(height: 16),
         ],
       ),
     );
@@ -2066,22 +2535,37 @@ class _CallStage extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = people.length <= 2
-            ? 112.0
-            : people.length <= 4
-            ? 88.0
-            : 64.0;
+        final available = constraints.maxWidth - 48;
+        final columns = people.length == 1
+            ? 1
+            : constraints.maxWidth >= 900
+            ? (people.length <= 3 ? people.length : 3)
+            : constraints.maxWidth >= 560
+            ? 2
+            : 1;
+        const spacing = 12.0;
+        var tileWidth = (available - spacing * (columns - 1)) / columns;
+        if (people.length == 1) {
+          tileWidth = tileWidth.clamp(0.0, 760.0).toDouble();
+        }
+        tileWidth = tileWidth.clamp(120.0, 760.0).toDouble();
+
         return Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Wrap(
               alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 40,
-              runSpacing: 28,
+              spacing: spacing,
+              runSpacing: spacing,
               children: [
                 for (final person in people)
-                  _CallAvatar(person: person, size: size),
+                  SizedBox(
+                    width: tileWidth,
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: _CallTile(person: person),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -2091,66 +2575,99 @@ class _CallStage extends StatelessWidget {
   }
 }
 
-class _CallAvatar extends StatelessWidget {
-  const _CallAvatar({required this.person, required this.size});
+/// Плитка участника без камеры: крупный аватар на градиенте и имя
+/// внизу, как на референсе Discord. Говорящий обведён зелёным.
+class _CallTile extends StatelessWidget {
+  const _CallTile({required this.person});
 
   final _CallPerson person;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _avatarColor(person.id),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: person.speaking ? kOnline : Colors.transparent,
-              width: 4,
-            ),
-          ),
-          child: Text(
-            person.name.isEmpty
-                ? '?'
-                : person.name.substring(0, 1).toUpperCase(),
-            style: TextStyle(
-              fontSize: size * 0.36,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-            ),
-          ),
+    final color = _avatarColor(person.id);
+    return AnimatedContainer(
+      key: Key('call-tile-${person.id}'),
+      duration: const Duration(milliseconds: 120),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [color.withValues(alpha: 0.45), const Color(0xFF15161A)],
         ),
-        const SizedBox(height: 10),
-        Text(
-          person.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        border: Border.all(
+          color: person.speaking ? kOnline : const Color(0x22FFFFFF),
+          width: person.speaking ? 3 : 1,
         ),
-        const SizedBox(height: 4),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (person.muted)
-              const Icon(Icons.mic_off, size: 14, color: kDanger),
-            if (person.muted && person.deafened) const SizedBox(width: 4),
-            if (person.deafened)
-              const Icon(Icons.volume_off, size: 14, color: kDanger),
-            if (!person.muted && !person.deafened && person.speaking)
-              const Text(
-                'говорит',
-                style: TextStyle(fontSize: 11, color: kOnline),
+      ),
+      child: Stack(
+        children: [
+          Center(
+            child: Container(
+              width: 96,
+              height: 96,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: Text(
+                person.name.isEmpty
+                    ? '?'
+                    : person.name.substring(0, 1).toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 36,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
               ),
-          ],
-        ),
-      ],
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      person.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                if (person.muted)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 6),
+                    child: Icon(Icons.mic_off, size: 15, color: kDanger),
+                  ),
+                if (person.deafened)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: Icon(Icons.volume_off, size: 15, color: kDanger),
+                  ),
+              ],
+            ),
+          ),
+          if (person.speaking)
+            const Positioned(
+              top: 10,
+              right: 10,
+              child: Icon(Icons.graphic_eq, size: 18, color: kOnline),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -2728,6 +3245,28 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
       ],
     );
   }
+}
+
+Future<void> _showGuildInvite(
+  BuildContext context,
+  AppController controller,
+) async {
+  final code = await controller.createInvite();
+  if (!context.mounted) return;
+
+  if (code == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(controller.error ?? 'Не удалось создать приглашение'),
+      ),
+    );
+    return;
+  }
+
+  await showDialog<void>(
+    context: context,
+    builder: (context) => InviteCodeDialog(code: code),
+  );
 }
 
 Future<String?> _prompt(

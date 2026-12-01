@@ -49,6 +49,7 @@ class VoiceController extends ChangeNotifier {
   List<VoiceParticipant> _participants = const [];
   Set<String> _speaking = const {};
   bool _connecting = false;
+  int _joinEpoch = 0;
   bool _micEnabled = false;
   bool _deafened = false;
   bool _cameraEnabled = false;
@@ -274,14 +275,19 @@ class VoiceController extends ChangeNotifier {
   Future<void> join(String channelId) async {
     await leave();
 
+    final epoch = ++_joinEpoch;
     AppLog.info('voice join channel=$channelId');
     _channelId = channelId;
     _connecting = true;
     _error = null;
     notifyListeners();
 
+    Room? pending;
+    var attached = false;
     try {
       final info = await api.voiceJoin(channelId);
+      if (epoch != _joinEpoch) return;
+
       final room = Room(
         roomOptions: RoomOptions(
           defaultAudioCaptureOptions: _captureOptions,
@@ -299,10 +305,17 @@ class VoiceController extends ChangeNotifier {
           dynacast: true,
         ),
       );
+      pending = room;
       await room.connect(info.url, info.token);
+      if (epoch != _joinEpoch) {
+        await room.disconnect();
+        await room.dispose();
+        return;
+      }
 
       AppLog.info('voice joined channel=$channelId');
       _room = room;
+      attached = true;
       _startDeviceMonitor();
       _startMicWatchdog();
       _startSystemAudioMonitor();
@@ -411,17 +424,30 @@ class VoiceController extends ChangeNotifier {
         });
 
       if (info.canSpeak) {
+        if (epoch != _joinEpoch) return;
         await room.localParticipant?.setMicrophoneEnabled(
           true,
           audioCaptureOptions: _captureOptions,
         );
         _micEnabled = true;
         await loadAudioDevices();
+        if (epoch != _joinEpoch) return;
       }
 
+      if (epoch != _joinEpoch) return;
       await _applyOutputVolume();
+      if (epoch != _joinEpoch) return;
       await refreshParticipants();
     } catch (e, st) {
+      if (epoch != _joinEpoch) {
+        // Пока подключались, пользователь вышел или выбрал другой канал.
+        // Комнату, ещё не попавшую в _room, закрываем здесь.
+        if (!attached && pending != null) {
+          await pending.disconnect();
+          await pending.dispose();
+        }
+        return;
+      }
       AppLog.error(e, st, context: 'voice join channel=$channelId');
       _error = 'Не удалось подключиться: $e';
       await _listener?.dispose();
@@ -435,8 +461,10 @@ class VoiceController extends ChangeNotifier {
       _micEnabled = false;
       _deafened = false;
     } finally {
-      _connecting = false;
-      notifyListeners();
+      if (epoch == _joinEpoch) {
+        _connecting = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1174,6 +1202,8 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> leave() async {
+    _joinEpoch++;
+    _connecting = false;
     AppLog.info('voice leave');
     _stopDeviceMonitor();
     _stopMicWatchdog();
@@ -1211,6 +1241,7 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _joinEpoch++;
     _stopDeviceMonitor();
     _stopMicWatchdog();
     _systemAudioGeneration++;

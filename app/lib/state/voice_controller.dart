@@ -64,6 +64,12 @@ class VoiceController extends ChangeNotifier {
   int _systemAudioGeneration = 0;
   bool _checkingSystemAudio = false;
 
+  /// Смена устройств вывода: при подключении/отключении монитора Windows
+  /// может переключить WebRTC на другое устройство. Слушаем onDeviceChange
+  /// и возвращаем выбранное в настройках устройство.
+  StreamSubscription<List<MediaDevice>>? _deviceSub;
+  Timer? _deviceTimer;
+
   /// Уровень своего микрофона 0..1 — для индикатора «вас слышно».
   double _micLevel = 0;
 
@@ -88,6 +94,11 @@ class VoiceController extends ChangeNotifier {
     highPassFilter: true,
     voiceIsolation: false,
     typingNoiseDetection: false,
+    // Не останавливать захват при mute. Иначе после mute/unmute или
+    // переподключения LiveKit пытается переопубликовать уже остановленный
+    // трек и падает с `addTransceiver(): track is null` (P-71): человек
+    // слышит остальных, но его самого больше не слышит никто.
+    stopAudioCaptureOnMute: false,
   );
 
   CameraCaptureOptions get cameraOptions => CameraCaptureOptions(
@@ -247,6 +258,10 @@ class VoiceController extends ChangeNotifier {
     return out;
   }
 
+  /// Настройки захвата для теста: mute не должен останавливать трек.
+  @visibleForTesting
+  AudioCaptureOptions get captureOptionsForTest => _captureOptions;
+
   bool isSpeaking(String userId) => _speaking.contains(userId);
 
   Future<void> join(String channelId) async {
@@ -275,10 +290,33 @@ class VoiceController extends ChangeNotifier {
 
       AppLog.info('voice joined channel=$channelId');
       _room = room;
+      _startDeviceMonitor();
       _startSystemAudioMonitor();
       _canVideo = info.canVideo;
       _canScreenShare = info.canScreenShare;
       _listener = room.createListener()
+        ..on<RoomReconnectingEvent>((_) {
+          AppLog.info('room reconnecting');
+        })
+        ..on<RoomReconnectedEvent>((_) {
+          AppLog.info('room reconnected');
+        })
+        ..on<ParticipantConnectedEvent>((event) {
+          AppLog.info(
+            'participant connected identity=${event.participant.identity}',
+          );
+        })
+        ..on<ParticipantDisconnectedEvent>((event) {
+          AppLog.info(
+            'participant disconnected identity=${event.participant.identity}',
+          );
+        })
+        ..on<LocalTrackPublishedEvent>((event) {
+          AppLog.info(
+            'local track published kind=${event.publication.kind} '
+            'source=${event.publication.source}',
+          );
+        })
         ..on<ActiveSpeakersChangedEvent>((event) {
           _speaking = event.speakers.map((p) => p.identity).toSet();
 
@@ -295,7 +333,11 @@ class VoiceController extends ChangeNotifier {
           notifyListeners();
         })
         ..on<TrackSubscribedEvent>((event) async {
-          AppLog.info('track subscribed kind=${event.track.kind}');
+          AppLog.info(
+            'track subscribed kind=${event.track.kind} '
+            'participant=${event.participant.identity} '
+            'sid=${event.publication.sid}',
+          );
           // Пока звук выключен, новые треки тоже не должны играть.
           if (event.track is RemoteAudioTrack) {
             await _setTrackVolume(
@@ -305,8 +347,11 @@ class VoiceController extends ChangeNotifier {
           }
           notifyListeners();
         })
-        ..on<TrackUnsubscribedEvent>((_) {
-          AppLog.info('track unsubscribed');
+        ..on<TrackUnsubscribedEvent>((event) {
+          AppLog.info(
+            'track unsubscribed participant=${event.participant.identity} '
+            'sid=${event.publication.sid}',
+          );
           notifyListeners();
         })
         // Выключение чужой камеры/экрана — это mute, а не unsubscribe.
@@ -389,15 +434,117 @@ class VoiceController extends ChangeNotifier {
       _selectedMicId = Hardware.instance.selectedAudioInput?.deviceId;
     }
 
-    final savedOutput = settings.outputDeviceId;
-    if (savedOutput != null &&
-        _audioOutputs.any((device) => device.deviceId == savedOutput)) {
-      _selectedOutputId = savedOutput;
-    } else if (_selectedOutputId == null ||
-        !_audioOutputs.any((device) => device.deviceId == _selectedOutputId)) {
-      _selectedOutputId = Hardware.instance.selectedAudioOutput?.deviceId;
+    final output = _pickOutputDevice(_audioOutputs);
+    if (output != null) {
+      await _applyOutputDevice(output);
+    } else {
+      _selectedOutputId = null;
     }
 
+    notifyListeners();
+  }
+
+  /// Выбрать устройство вывода: сначала сохранённое в настройках, затем
+  /// текущее, затем системное/первое. Если сохранённое устройство временно
+  /// исчезло (монитор отключили), возвращаемся к нему, когда оно появится.
+  MediaDevice? _pickOutputDevice(List<MediaDevice> outputs) => pickOutputDevice(
+    outputs: outputs,
+    preferredId: settings.outputDeviceId,
+    currentId: _selectedOutputId,
+    systemId: Hardware.instance.selectedAudioOutput?.deviceId,
+  );
+
+  @visibleForTesting
+  static MediaDevice? pickOutputDevice({
+    required List<MediaDevice> outputs,
+    required String? preferredId,
+    required String? currentId,
+    required String? systemId,
+  }) {
+    if (outputs.isEmpty) return null;
+
+    MediaDevice? byId(String? id) {
+      if (id == null) return null;
+      for (final device in outputs) {
+        if (device.deviceId == id) return device;
+      }
+      return null;
+    }
+
+    final preferred = byId(preferredId);
+    if (preferred != null) return preferred;
+
+    final current = byId(currentId);
+    if (current != null) return current;
+
+    final hardware = byId(systemId);
+    if (hardware != null) return hardware;
+
+    return outputs.first;
+  }
+
+  /// Применить устройство вывода к активной комнате.
+  Future<bool> _applyOutputDevice(
+    MediaDevice device, {
+    bool throwOnError = false,
+  }) async {
+    _selectedOutputId = device.deviceId;
+    final room = _room;
+    if (room == null) return true;
+
+    try {
+      await room.setAudioOutputDevice(device);
+      AppLog.info(
+        'audio output applied id=${device.deviceId} label=${device.label}',
+      );
+      return true;
+    } catch (e, st) {
+      AppLog.error(e, st, context: 'audio output id=${device.deviceId}');
+      if (throwOnError) rethrow;
+      return false;
+    }
+  }
+
+  /// Слушать смену устройств: при подключении/отключении монитора Windows
+  /// может переключить WebRTC на другое устройство вывода.
+  void _startDeviceMonitor() {
+    _deviceSub ??= Hardware.instance.onDeviceChange.stream.listen((devices) {
+      // Приходит пачкой событий — склеиваем в одно применение.
+      _deviceTimer?.cancel();
+      _deviceTimer = Timer(const Duration(milliseconds: 400), () {
+        unawaited(_onDevicesChanged(devices));
+      });
+    });
+  }
+
+  void _stopDeviceMonitor() {
+    _deviceTimer?.cancel();
+    _deviceTimer = null;
+    _deviceSub?.cancel();
+    _deviceSub = null;
+  }
+
+  Future<void> _onDevicesChanged(List<MediaDevice> devices) async {
+    final outputs = devices
+        .where((device) => device.kind == 'audiooutput')
+        .toList();
+    if (outputs.isEmpty) {
+      _audioOutputs = const [];
+      notifyListeners();
+      return;
+    }
+
+    _audioOutputs = outputs;
+    final device = _pickOutputDevice(outputs);
+    if (device == null) return;
+
+    final preferred = settings.outputDeviceId;
+    AppLog.info(
+      'audio output devices changed count=${outputs.length} '
+      'selected=${device.deviceId} label=${device.label}'
+      '${preferred != null && preferred != device.deviceId ? " preferred=$preferred" : ""}',
+    );
+    await _applyOutputDevice(device);
     notifyListeners();
   }
 
@@ -453,7 +600,7 @@ class VoiceController extends ChangeNotifier {
     final room = _room;
     if (room != null) {
       try {
-        await room.setAudioOutputDevice(device);
+        await _applyOutputDevice(device, throwOnError: true);
         _error = null;
       } catch (e) {
         _error = 'Устройство вывода недоступно: $e';
@@ -563,11 +710,20 @@ class VoiceController extends ChangeNotifier {
   /// публикации, на лету их не поменять.
   Future<void> _restartMicrophone() async {
     final room = _room;
-    if (room == null || !_micEnabled) return;
+    final participant = room?.localParticipant;
+    if (participant == null || !_micEnabled) return;
 
     try {
-      await room.localParticipant?.setMicrophoneEnabled(false);
-      await room.localParticipant?.setMicrophoneEnabled(
+      // mute теперь не останавливает трек (stopAudioCaptureOnMute: false),
+      // поэтому setMicrophoneEnabled(false) не пересоздаст захват с новыми
+      // настройками. Снимаем публикацию целиком и публикуем заново.
+      final publication = participant.getTrackPublicationBySource(
+        TrackSource.microphone,
+      );
+      if (publication != null) {
+        await participant.removePublishedTrack(publication.sid);
+      }
+      await participant.setMicrophoneEnabled(
         true,
         audioCaptureOptions: _captureOptions,
       );
@@ -838,6 +994,7 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> leave() async {
     AppLog.info('voice leave');
+    _stopDeviceMonitor();
     _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;
@@ -872,6 +1029,7 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stopDeviceMonitor();
     _systemAudioGeneration++;
     _systemAudioTimer?.cancel();
     _systemAudioTimer = null;

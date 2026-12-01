@@ -338,12 +338,19 @@ class VoiceController extends ChangeNotifier {
             'participant=${event.participant.identity} '
             'sid=${event.publication.sid}',
           );
-          // Пока звук выключен, новые треки тоже не должны играть.
           if (event.track is RemoteAudioTrack) {
-            await _setTrackVolume(
-              event.track as RemoteAudioTrack,
-              _deafened || _systemMuted ? 0 : settings.outputVolume,
-            );
+            if (_deafened) {
+              // Пока оглушены, новый аудиотрек не должен играть.
+              AppLog.info(
+                'track unsubscribed while deafened sid=${event.publication.sid}',
+              );
+              await event.publication.unsubscribe();
+            } else {
+              await _setTrackVolume(
+                event.track as RemoteAudioTrack,
+                _systemMuted ? 0 : settings.outputVolume,
+              );
+            }
           }
           notifyListeners();
         })
@@ -740,8 +747,10 @@ class VoiceController extends ChangeNotifier {
   Future<void> _setTrackVolume(RemoteAudioTrack track, double volume) async {
     try {
       await Helper.setVolume(volume, track.mediaStreamTrack);
-    } catch (_) {
-      // Громкость — не критично для соединения.
+      AppLog.info('track volume=$volume sid=${track.sid ?? '?'}');
+    } catch (e, st) {
+      // Громкость — не критично для соединения, но ошибку видно в логе.
+      AppLog.error(e, st, context: 'track volume=$volume sid=${track.sid}');
     }
   }
 
@@ -879,8 +888,35 @@ class VoiceController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _applyRemoteAudioState() {
-    return _setRemoteAudioEnabled(!_deafened && !_systemMuted);
+  Future<void> _applyRemoteAudioState() async {
+    if (_deafened) {
+      await _setRemoteAudioSubscribed(false);
+      return;
+    }
+
+    await _setRemoteAudioSubscribed(true);
+    await _setRemoteAudioEnabled(!_systemMuted);
+  }
+
+  /// Оглушение надёжнее делать отпиской от аудиотреков: `Helper.setVolume(0)`
+  /// на Windows не всегда возвращает звук после обратного `setVolume(1)`,
+  /// из-за чего приходилось перезаходить в звонок.
+  Future<void> _setRemoteAudioSubscribed(bool subscribed) async {
+    final room = _room;
+    if (room == null) return;
+
+    var count = 0;
+    for (final participant in room.remoteParticipants.values) {
+      for (final publication in participant.audioTrackPublications) {
+        if (subscribed) {
+          await publication.subscribe();
+        } else {
+          await publication.unsubscribe();
+        }
+        count++;
+      }
+    }
+    AppLog.info('remote audio subscribed=$subscribed tracks=$count');
   }
 
   /// Решение о mute системного вывода. Public для теста.

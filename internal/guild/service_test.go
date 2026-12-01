@@ -188,6 +188,61 @@ func TestPermissionsRejectsNonMember(t *testing.T) {
 	}
 }
 
+func TestDetailHidesPrivateChannels(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	detail, err := e.service.CreateGuild(ctx, e.owner, "Скрытые каналы")
+	if err != nil {
+		t.Fatalf("создание: %v", err)
+	}
+	if err := e.store.AddMember(ctx, detail.Guild.ID, e.member); err != nil {
+		t.Fatalf("добавление: %v", err)
+	}
+
+	var everyone string
+	for _, role := range detail.Roles {
+		if role.IsDefault {
+			everyone = role.ID
+		}
+	}
+	secret, err := e.service.CreateChannel(ctx, e.owner, detail.Guild.ID, guild.CreateChannelInput{
+		Name: "secret",
+		Type: "text",
+	})
+	if err != nil {
+		t.Fatalf("канал: %v", err)
+	}
+	if err := e.store.UpsertOverwrite(ctx, secret.ID, "role", everyone,
+		0, int64(perms.ViewChannel)); err != nil {
+		t.Fatalf("запрет VIEW_CHANNEL: %v", err)
+	}
+
+	asMember, err := e.service.DetailFor(ctx, e.member, detail.Guild.ID)
+	if err != nil {
+		t.Fatalf("detail участника: %v", err)
+	}
+	for _, ch := range asMember.Channels {
+		if ch.ID == secret.ID {
+			t.Fatal("приватный канал попал в detail участника")
+		}
+	}
+
+	asOwner, err := e.service.DetailFor(ctx, e.owner, detail.Guild.ID)
+	if err != nil {
+		t.Fatalf("detail владельца: %v", err)
+	}
+	found := false
+	for _, ch := range asOwner.Channels {
+		if ch.ID == secret.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("владелец не видит свой приватный канал")
+	}
+}
+
 func TestOverwriteDeniesMessages(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

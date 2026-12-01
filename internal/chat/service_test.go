@@ -402,6 +402,47 @@ func TestUnreadRequiresMembership(t *testing.T) {
 	}
 }
 
+func TestUnreadHidesPrivateChannels(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	roles, err := e.store.RolesForGuild(ctx, e.guildID)
+	if err != nil {
+		t.Fatalf("роли: %v", err)
+	}
+	var everyone string
+	for _, role := range roles {
+		if role.IsDefault {
+			everyone = role.ID
+		}
+	}
+
+	secret, err := e.guilds.CreateChannel(ctx, e.owner, e.guildID, guild.CreateChannelInput{
+		Name: "secret",
+		Type: "text",
+	})
+	if err != nil {
+		t.Fatalf("приватный канал: %v", err)
+	}
+	if err := e.store.UpsertOverwrite(ctx, secret.ID, "role", everyone,
+		0, int64(perms.ViewChannel)); err != nil {
+		t.Fatalf("запрет VIEW_CHANNEL: %v", err)
+	}
+	if _, err := e.service.Post(ctx, e.owner, secret.ID, "секрет", nil); err != nil {
+		t.Fatalf("сообщение: %v", err)
+	}
+
+	items, err := e.service.Unread(ctx, e.member, e.guildID)
+	if err != nil {
+		t.Fatalf("непрочитанные: %v", err)
+	}
+	for _, item := range items {
+		if item.ChannelID == secret.ID {
+			t.Fatal("приватный канал попал в счётчики непрочитанных")
+		}
+	}
+}
+
 type fakeStorage struct{}
 
 func (fakeStorage) PresignedPut(_ context.Context, key string) (string, error) {

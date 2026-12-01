@@ -359,6 +359,35 @@ func (s *Store) OverwritesForChannel(ctx context.Context, channelID string) ([]C
 	return out, rows.Err()
 }
 
+// OverwritesForGuild читает переопределения всех каналов сервера одним
+// запросом: detail и unread иначе стоят по запросу на канал.
+func (s *Store) OverwritesForGuild(ctx context.Context, guildID string) (map[string][]ChannelOverwrite, error) {
+	const query = `
+		SELECT o.channel_id::text, o.target_type, o.target_id::text, o.allow, o.deny
+		  FROM channel_overwrites o
+		  JOIN channels c ON c.id = o.channel_id
+		 WHERE c.guild_id = $1::uuid
+		   AND c.deleted_at IS NULL`
+
+	rows, err := s.db.Query(ctx, query, guildID)
+	if err != nil {
+		return nil, fmt.Errorf("переопределения сервера: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string][]ChannelOverwrite)
+	for rows.Next() {
+		var channelID string
+		var o ChannelOverwrite
+		if err := rows.Scan(&channelID, &o.TargetType, &o.TargetID, &o.Allow, &o.Deny); err != nil {
+			return nil, fmt.Errorf("чтение переопределения сервера: %w", err)
+		}
+		out[channelID] = append(out[channelID], o)
+	}
+
+	return out, rows.Err()
+}
+
 // UpsertOverwrite создаёт или заменяет переопределение прав на канал.
 func (s *Store) UpsertOverwrite(ctx context.Context, channelID, targetType, targetID string, allow, deny int64) error {
 	const query = `

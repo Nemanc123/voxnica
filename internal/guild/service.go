@@ -161,6 +161,10 @@ func (s *Service) DetailFor(ctx context.Context, userID, guildID string) (Detail
 	if err != nil {
 		return Detail{}, err
 	}
+	channels, err = s.filterVisible(ctx, guildID, userID, channels)
+	if err != nil {
+		return Detail{}, err
+	}
 
 	return Detail{Guild: g, Roles: roles, Channels: channels}, nil
 }
@@ -169,24 +173,46 @@ func (s *Service) DetailFor(ctx context.Context, userID, guildID string) (Detail
 //
 // channelID == "" — права на уровне сервера (без переопределений канала).
 func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID string) (perms.Permission, error) {
-	member, err := s.store.MemberExists(ctx, guildID, userID)
+	base, everyoneRoleID, assigned, err := s.permissionBase(ctx, guildID, userID)
 	if err != nil {
 		return 0, err
+	}
+
+	if channelID == "" {
+		return base, nil
+	}
+
+	overwrites, err := s.store.OverwritesForChannel(ctx, channelID)
+	if err != nil {
+		return 0, err
+	}
+
+	return computeChannelPermissions(base, everyoneRoleID, assigned, overwrites, userID), nil
+}
+
+// permissionBase собирает @everyone-права, назначенные роли и владельца.
+// Один раз на запрос; переопределения каналов накладываются сверху.
+func (s *Service) permissionBase(
+	ctx context.Context, guildID, userID string,
+) (perms.Permission, string, map[string]bool, error) {
+	member, err := s.store.MemberExists(ctx, guildID, userID)
+	if err != nil {
+		return 0, "", nil, err
 	}
 	if !member {
 		// Без членства @everyone-права не выдаются: иначе исключённый
 		// продолжит получать события через gateway-фильтр.
-		return 0, ErrForbidden
+		return 0, "", nil, ErrForbidden
 	}
 
 	g, err := s.store.GuildByID(ctx, guildID)
 	if err != nil {
-		return 0, err
+		return 0, "", nil, err
 	}
 
 	roles, err := s.store.RolesForGuild(ctx, guildID)
 	if err != nil {
-		return 0, err
+		return 0, "", nil, err
 	}
 
 	var base perms.Permission
@@ -200,7 +226,7 @@ func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID st
 
 	memberRoles, err := s.store.RolesForMember(ctx, guildID, userID)
 	if err != nil {
-		return 0, err
+		return 0, "", nil, err
 	}
 
 	assigned := make(map[string]bool, len(memberRoles))
@@ -215,16 +241,53 @@ func (s *Service) Permissions(ctx context.Context, guildID, userID, channelID st
 		base |= perms.Administrator
 	}
 
-	if channelID == "" {
-		return base, nil
-	}
+	return base, everyoneRoleID, assigned, nil
+}
 
-	overwrites, err := s.store.OverwritesForChannel(ctx, channelID)
+// filterVisible оставляет каналы, которые участник видит. Переопределения
+// читаются одним запросом на сервер, а не по запросу на канал.
+func (s *Service) filterVisible(
+	ctx context.Context, guildID, userID string, channels []store.Channel,
+) ([]store.Channel, error) {
+	base, everyoneRoleID, assigned, err := s.permissionBase(ctx, guildID, userID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	return computeChannelPermissions(base, everyoneRoleID, assigned, overwrites, userID), nil
+	overwrites, err := s.store.OverwritesForGuild(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]store.Channel, 0, len(channels))
+	for _, ch := range channels {
+		p := computeChannelPermissions(base, everyoneRoleID, assigned, overwrites[ch.ID], userID)
+		if p.Has(perms.ViewChannel) {
+			out = append(out, ch)
+		}
+	}
+	return out, nil
+}
+
+// VisibleChannelIDs — каналы, видимые участнику. Нужен счётчикам
+// непрочитанных: приватный канал не должен светиться даже числом.
+func (s *Service) VisibleChannelIDs(
+	ctx context.Context, userID, guildID string,
+) (map[string]bool, error) {
+	channels, err := s.store.ChannelsForGuild(ctx, guildID)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := s.filterVisible(ctx, guildID, userID, channels)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make(map[string]bool, len(visible))
+	for _, ch := range visible {
+		ids[ch.ID] = true
+	}
+	return ids, nil
 }
 
 // computeChannelPermissions применяет переопределения канала к базе

@@ -495,7 +495,24 @@ func (s *Service) Unread(ctx context.Context, userID, guildID string) ([]store.U
 		return nil, fmt.Errorf("%w: вы не участник этого сервера", ErrForbidden)
 	}
 
-	return s.store.UnreadForGuild(ctx, userID, guildID)
+	// Приватный канал не должен светиться даже числом непрочитанных.
+	visible, err := s.guild.VisibleChannelIDs(ctx, userID, guildID)
+	if err != nil {
+		return nil, err
+	}
+
+	items, err := s.store.UnreadForGuild(ctx, userID, guildID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]store.Unread, 0, len(items))
+	for _, item := range items {
+		if visible[item.ChannelID] {
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }
 
 // PresignAttachment выдаёт ссылку на загрузку и ключ, который потом

@@ -25,6 +25,8 @@ src-tauri/target/
 /deploy/vds/runtime/
 /deploy/vds/backups/
 /deploy/vds/certs/
+/deploy/stage/runtime/
+/deploy/stage/runtime.bak.*
 *.log
 
 # --- IDE ---

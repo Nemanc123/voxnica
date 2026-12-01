@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/Nemanc123/voxnica/internal/store"
 )
 
 // newNodeID даёт идентификатор процесса, чтобы узел не получал собственные
@@ -22,6 +24,33 @@ func newNodeID() string {
 
 // connectRedis возвращает nil, если Redis недоступен: сервер продолжает
 // работать без межузловой рассылки, только с локальным хабом.
+// purgeSessionsLoop удаляет истёкшие refresh-сессии раз в сутки. Таблица
+// иначе растёт на строку за каждый refresh.
+func purgeSessionsLoop(ctx context.Context, st *store.Store) {
+	purge := func() {
+		n, err := st.PurgeExpiredSessions(ctx, time.Now().Add(-30*24*time.Hour))
+		if err != nil {
+			slog.Warn("purge expired sessions", "err", err)
+			return
+		}
+		if n > 0 {
+			slog.Info("purged expired sessions", "deleted", n)
+		}
+	}
+
+	purge()
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			purge()
+		}
+	}
+}
+
 func connectRedis(ctx context.Context, rawURL string) *redis.Client {
 	opts, err := redis.ParseURL(rawURL)
 	if err != nil {

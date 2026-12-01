@@ -86,6 +86,7 @@ func run() error {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer pool.Close()
+	go purgeSessionsLoop(ctx, store.NewWithPool(pool))
 	slog.Info("database connected")
 
 	if cfg.JWTSecret == "dev-secret-change-me" {

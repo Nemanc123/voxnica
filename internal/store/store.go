@@ -225,6 +225,17 @@ func (s *Store) ConsumeSession(ctx context.Context, id string) (bool, error) {
 }
 
 // RevokeAllSessions — выход со всех устройств и реакция на кражу refresh-токена.
+// PurgeExpiredSessions удаляет сессии с истёкшим сроком. Отозванные, но
+// ещё не истёкшие строки оставляем для reuse-detection до expires_at.
+func (s *Store) PurgeExpiredSessions(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.db.Exec(ctx,
+		`DELETE FROM user_sessions WHERE expires_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("очистка сессий: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (s *Store) RevokeAllSessions(ctx context.Context, userID string) error {
 	const query = `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1::uuid AND revoked_at IS NULL`
 	if _, err := s.db.Exec(ctx, query, userID); err != nil {

@@ -69,6 +69,7 @@ CREATE TABLE user_sessions (
 CREATE UNIQUE INDEX user_sessions_token_hash_key  ON user_sessions (token_hash);
 CREATE INDEX        user_sessions_active_user_idx ON user_sessions (user_id)
     WHERE revoked_at IS NULL;
+CREATE INDEX        user_sessions_expires_idx     ON user_sessions (expires_at);
 
 
 -- ===========================================================================

@@ -29,6 +29,11 @@ src-tauri/target/
 /deploy/stage/runtime.bak.*
 *.log
 
+# --- Android release signing ---
+app/android/key.properties
+*.jks
+*.keystore
+
 # --- IDE ---
 .idea/
 .vscode/

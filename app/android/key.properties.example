@@ -1,0 +1,9 @@
+# Шаблон release-подписи. Скопируйте в key.properties и заполните.
+# Сам key.properties и *.jks в Git не попадают (.gitignore).
+#
+# storeFile — путь относительно app/android (или абсолютный).
+# Пароли храните в менеджере паролей; в чат и Git их не отправляйте.
+storeFile=voxnica-release.jks
+storePassword=<пароль хранилища>
+keyAlias=voxnica
+keyPassword=<пароль ключа>

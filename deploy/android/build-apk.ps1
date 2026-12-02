@@ -7,7 +7,8 @@
 [CmdletBinding()]
 param(
     [string]$ApiUrl = 'https://chat.voxnica.su/api/v1',
-    [string]$Output
+    [string]$Output,
+    [switch]$AllowDebugSigning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,14 @@ $appDir = Join-Path $root 'app'
 $pubspec = Join-Path $appDir 'pubspec.yaml'
 $gradle = Join-Path $appDir 'android\app\build.gradle.kts'
 $manifest = Join-Path $appDir 'android\app\src\main\AndroidManifest.xml'
+$keyProps = Join-Path $appDir 'android\key.properties'
+
+if (-not (Test-Path $keyProps)) {
+    if (-not $AllowDebugSigning) {
+        throw "нет $keyProps. Создайте release keystore и key.properties или запустите с -AllowDebugSigning только для внутренней debug-сборки."
+    }
+    Write-Warning 'key.properties отсутствует: APK будет debug-подписан. Для публикации это не годится.'
+}
 
 . (Join-Path $PSScriptRoot '..\common\build-identity.ps1')
 

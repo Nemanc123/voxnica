@@ -4,5 +4,6 @@ app
 docs
 bin
 deploy
+dist
 *.md
 *.log

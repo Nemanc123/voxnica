@@ -24,6 +24,7 @@ src-tauri/target/
 /deploy/data/
 /deploy/vds/runtime/
 /deploy/vds/backups/
+/deploy/vds/.restic.env
 /deploy/vds/certs/
 /deploy/stage/runtime/
 /deploy/stage/runtime.bak.*

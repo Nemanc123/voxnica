@@ -6,7 +6,7 @@ import (
 )
 
 func TestSessionRecordsAndReplays(t *testing.T) {
-	session := NewSessionStore().Create("user-1", []string{"g1"})
+	session := NewSessionStore().Create("user-1", "", []string{"g1"})
 
 	session.record(session.nextSeq(), []byte("a")) // 1
 	session.record(session.nextSeq(), []byte("b")) // 2
@@ -25,7 +25,7 @@ func TestSessionRecordsAndReplays(t *testing.T) {
 }
 
 func TestSessionReportsGapWhenSeqTooOld(t *testing.T) {
-	session := NewSessionStore().Create("user-1", nil)
+	session := NewSessionStore().Create("user-1", "", nil)
 
 	// Переполняем буфер: maxBuffer+5 событий.
 	for i := 0; i < maxBuffer+5; i++ {
@@ -44,7 +44,7 @@ func TestSessionReportsGapWhenSeqTooOld(t *testing.T) {
 }
 
 func TestSessionEventsAfterCurrentSeqIsEmpty(t *testing.T) {
-	session := NewSessionStore().Create("user-1", nil)
+	session := NewSessionStore().Create("user-1", "", nil)
 	session.record(session.nextSeq(), []byte("a"))
 
 	events, ok := session.eventsAfter(1)
@@ -61,7 +61,7 @@ func TestSessionStoreExpires(t *testing.T) {
 	now := time.Now()
 	store.now = func() time.Time { return now }
 
-	session := store.Create("user-1", nil)
+	session := store.Create("user-1", "", nil)
 
 	if _, ok := store.Get(session.ID); !ok {
 		t.Fatal("свежая сессия должна находиться")
@@ -79,7 +79,7 @@ func TestSessionStoreTouchExtends(t *testing.T) {
 	now := time.Now()
 	store.now = func() time.Time { return now }
 
-	session := store.Create("user-1", nil)
+	session := store.Create("user-1", "", nil)
 
 	now = now.Add(sessionTTL - time.Minute)
 	store.Touch(session)
@@ -93,7 +93,7 @@ func TestSessionStoreTouchExtends(t *testing.T) {
 
 func TestSessionStoreDelete(t *testing.T) {
 	store := NewSessionStore()
-	session := store.Create("user-1", nil)
+	session := store.Create("user-1", "", nil)
 	store.Delete(session.ID)
 
 	if _, ok := store.Get(session.ID); ok {

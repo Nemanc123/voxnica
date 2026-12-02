@@ -7,7 +7,7 @@ import (
 )
 
 func TestAppendDispatchKeepsSequenceOrder(t *testing.T) {
-	session := NewSessionStore().Create("user-1", nil)
+	session := NewSessionStore().Create("user-1", "", nil)
 
 	const eventsCount = 100
 	var wg sync.WaitGroup

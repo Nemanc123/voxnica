@@ -51,12 +51,12 @@ func TestPushAfterCloseDoesNotPanic(t *testing.T) {
 func TestHandlerRevokeSessionsClosesSocket(t *testing.T) {
 	hub := NewHub()
 	store := NewSessionStore()
-	session := store.Create("user-1", []string{"g1"})
+	session := store.Create("user-1", "auth-1", []string{"g1"})
 	client := newClient(hub, nil, session, store)
 	hub.Attach(session, client)
 
 	h := &Handler{hub: hub, sessions: store}
-	h.RevokeSessions("user-1", session.ID)
+	h.RevokeSessions("user-1", "auth-1")
 
 	if hub.IsAttached(session) {
 		t.Fatal("сокет должен быть отвязан")
@@ -72,10 +72,31 @@ func TestHandlerRevokeSessionsClosesSocket(t *testing.T) {
 	}
 }
 
+func TestHandlerRevokeSessionsLeavesOtherAuthSession(t *testing.T) {
+	hub := NewHub()
+	store := NewSessionStore()
+	session := store.Create("user-1", "auth-1", []string{"g1"})
+	client := newClient(hub, nil, session, store)
+	hub.Attach(session, client)
+
+	h := &Handler{hub: hub, sessions: store}
+	h.RevokeSessions("user-1", "auth-2")
+
+	if !hub.IsAttached(session) {
+		t.Fatal("чужой logout не должен отвязывать сокет")
+	}
+	if client.closed.Load() {
+		t.Fatal("чужой logout не должен закрывать клиент")
+	}
+	if _, ok := store.Get(session.ID); !ok {
+		t.Fatal("сессия должна оставаться доступной")
+	}
+}
+
 func TestSessionStoreSweepDoesNotDelete(t *testing.T) {
 	store := NewSessionStore()
 	now := time.Now()
-	store.Create("user-1", nil)
+	store.Create("user-1", "", nil)
 
 	if got := store.Sweep(now.Add(sessionTTL - time.Second)); len(got) != 0 {
 		t.Fatalf("свежая сессия попала в sweep: %d", len(got))

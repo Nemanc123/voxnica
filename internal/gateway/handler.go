@@ -125,7 +125,7 @@ func (h *Handler) handleIdentify(r *http.Request, conn *websocket.Conn, raw json
 		guildIDs = append(guildIDs, g.ID)
 	}
 
-	session := h.sessions.Create(claims.Subject, guildIDs)
+	session := h.sessions.Create(claims.Subject, claims.SessionID, guildIDs)
 
 	ready := map[string]any{
 		"session_id":         session.ID,

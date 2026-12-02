@@ -23,10 +23,11 @@ const (
 // Session живёт дольше соединения: она и есть то, что позволяет
 // восстановиться после обрыва.
 type Session struct {
-	ID        string
-	UserID    string
-	Guilds    []string
-	ExpiresAt time.Time
+	ID            string
+	AuthSessionID string // id refresh-сессии из access-токена; по нему logout закрывает сокет
+	UserID        string
+	Guilds        []string
+	ExpiresAt     time.Time
 
 	seq     atomic.Int64
 	revoked atomic.Bool
@@ -141,12 +142,13 @@ func NewSessionStore() *SessionStore {
 	}
 }
 
-func (st *SessionStore) Create(userID string, guilds []string) *Session {
+func (st *SessionStore) Create(userID, authSessionID string, guilds []string) *Session {
 	session := &Session{
-		ID:        newSessionID(),
-		UserID:    userID,
-		Guilds:    guilds,
-		ExpiresAt: st.now().Add(sessionTTL),
+		ID:            newSessionID(),
+		AuthSessionID: authSessionID,
+		UserID:        userID,
+		Guilds:        guilds,
+		ExpiresAt:     st.now().Add(sessionTTL),
 	}
 
 	st.mu.Lock()

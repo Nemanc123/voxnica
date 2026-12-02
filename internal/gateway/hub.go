@@ -175,7 +175,7 @@ func (h *Hub) RevokeSessions(userID, sessionID string) int {
 	h.mu.Lock()
 	var closed []*Client
 	for session := range h.byUser[userID] {
-		if sessionID != "" && session.ID != sessionID {
+		if sessionID != "" && session.AuthSessionID != sessionID {
 			continue
 		}
 		session.revoked.Store(true)

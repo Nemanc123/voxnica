@@ -9,8 +9,8 @@ func TestPublishToUsersDeliversOnlyRecipients(t *testing.T) {
 	hub := NewHub()
 	sessions := NewSessionStore()
 
-	alice := sessions.Create("user-alice", nil)
-	bob := sessions.Create("user-bob", nil)
+	alice := sessions.Create("user-alice", "auth-alice", nil)
+	bob := sessions.Create("user-bob", "auth-bob", nil)
 	hub.Attach(alice, nil)
 	hub.Attach(bob, nil)
 
@@ -31,7 +31,7 @@ func TestPublishToUsersStopsAfterDrop(t *testing.T) {
 	hub := NewHub()
 	sessions := NewSessionStore()
 
-	alice := sessions.Create("user-alice", nil)
+	alice := sessions.Create("user-alice", "auth-alice", nil)
 	hub.Attach(alice, nil)
 
 	hub.PublishToUsers(context.Background(), []string{"user-alice"}, "MESSAGE_CREATE", map[string]string{"id": "m1"})

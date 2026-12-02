@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestReadinessSchemaCheck проверяет обе ветки проверки схемы:
-// без blocked_prev — 503 schema_outdated, с колонкой — 200.
+// TestReadinessSchemaCheck проверяет ветки проверки схемы:
+// без blocked_prev — 503; без журнала миграций — 503; с версией 006 — 200.
 //
 // Временная схема не трогает public, поэтому тест можно запускать
 // параллельно с остальными e2e-тестами.
@@ -62,6 +62,14 @@ func TestReadinessSchemaCheck(t *testing.T) {
 		}
 	}
 
+	userSessions := pgx.Identifier{schema, "user_sessions"}.Sanitize()
+	if _, err := pool.Exec(ctx, "CREATE TABLE "+userSessions+" (id uuid PRIMARY KEY, expires_at timestamptz NOT NULL)"); err != nil {
+		t.Fatalf("создание user_sessions: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "CREATE INDEX user_sessions_expires_idx ON "+userSessions+" (expires_at)"); err != nil {
+		t.Fatalf("индекс user_sessions: %v", err)
+	}
+
 	handler := readinessForSchema(pool, schema)
 
 	// Схема есть, но колонки blocked_prev нет — как после забытой 003.
@@ -79,12 +87,30 @@ func TestReadinessSchemaCheck(t *testing.T) {
 		t.Fatalf("добавление blocked_prev: %v", err)
 	}
 
+	// Колонка есть, но журнала миграций нет — как после забытой 006.
+	rec = httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("без schema_migrations: код %d, ожидали 503", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"schema_outdated"`) {
+		t.Fatalf("без schema_migrations: тело %s, ожидали schema_outdated", rec.Body.String())
+	}
+
+	migrations := pgx.Identifier{schema, "schema_migrations"}.Sanitize()
+	if _, err := pool.Exec(ctx, "CREATE TABLE "+migrations+" (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+		t.Fatalf("создание schema_migrations: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO "+migrations+" (version) VALUES ($1)", expectedMigration); err != nil {
+		t.Fatalf("версия схемы: %v", err)
+	}
+
 	rec = httptest.NewRecorder()
 	handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("с blocked_prev: код %d, ожидали 200 (%s)", rec.Code, rec.Body.String())
+		t.Fatalf("с журналом миграций: код %d, ожидали 200 (%s)", rec.Code, rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), `"status":"ready"`) {
-		t.Fatalf("с blocked_prev: тело %s, ожидали ready", rec.Body.String())
+		t.Fatalf("с журналом миграций: тело %s, ожидали ready", rec.Body.String())
 	}
 }

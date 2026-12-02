@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,11 +21,13 @@ func liveness(w http.ResponseWriter, _ *http.Request) {
 //
 // Список поддерживается вручную: новая миграция, которая добавляет
 // обязательную таблицу или колонку, должна быть дополнена здесь.
-// Data-миграции (например, бэкфилл read_states) эта проверка не видит.
+// Наличие строки в schema_migrations проверяется отдельно: data-миграции
+// (например, бэкфилл read_states) журнал фиксирует, но содержимое не читает.
 const schemaQuery = `
 	SELECT to_regclass($1 || '.users') IS NOT NULL
 	   AND to_regclass($1 || '.relationships') IS NOT NULL
 	   AND to_regclass($1 || '.read_states') IS NOT NULL
+	   AND to_regclass($1 || '.schema_migrations') IS NOT NULL
 	   AND EXISTS (
 			SELECT 1 FROM information_schema.columns
 			 WHERE table_schema = $1
@@ -31,10 +35,28 @@ const schemaQuery = `
 			   AND column_name = 'blocked_prev'
 	   )`
 
+// expectedMigration — последняя миграция, без которой сервер не готов.
+// При добавлении новой миграции обновить константу и db/NNN_*.sql.
+const expectedMigration = "006_schema_migrations"
+
 func schemaReady(ctx context.Context, pool *pgxpool.Pool, schema string) (bool, error) {
-	var ok bool
-	err := pool.QueryRow(ctx, schemaQuery, schema).Scan(&ok)
-	return ok, err
+	var schemaOK bool
+	if err := pool.QueryRow(ctx, schemaQuery, schema).Scan(&schemaOK); err != nil {
+		return false, err
+	}
+	if !schemaOK {
+		return false, nil
+	}
+
+	// schema_migrations проверяем в той же схеме, что и остальные объекты.
+	// Имя схемы экранируется, а не подставляется из пользовательского ввода.
+	query := fmt.Sprintf(
+		`SELECT EXISTS (SELECT 1 FROM %s.schema_migrations WHERE version = $1)`,
+		pgx.Identifier{schema}.Sanitize(),
+	)
+	var versionOK bool
+	err := pool.QueryRow(ctx, query, expectedMigration).Scan(&versionOK)
+	return versionOK, err
 }
 
 func readiness(pool *pgxpool.Pool) http.HandlerFunc {

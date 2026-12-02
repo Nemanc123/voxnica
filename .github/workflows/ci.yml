@@ -81,6 +81,16 @@ jobs:
       - name: Применить демо-данные
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/002_seed.sql
 
+      - name: Применить миграции 003–006
+        run: |
+          for f in \
+            db/003_block_prev.sql \
+            db/004_read_states_backfill.sql \
+            db/005_sessions_expires_index.sql \
+            db/006_schema_migrations.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+
       - name: golangci-lint
         run: |
           # Ставим линтер через go install, а не через сторонний action:
